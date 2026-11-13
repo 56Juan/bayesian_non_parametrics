@@ -43,7 +43,20 @@ Cada branch representa una **línea de modelado independiente**, diseñada para 
   
   Incluye optimización computacional mediante **Python + C++**.
 
-- **`model_time_series_fd`** *(INACTIVA)*  
+- **`model_psbp_fd`** *(LISTA)*  
+  Implementación de mi tesis  **PSBPM-FD**, una extensión del *Probit Stick-Breaking Process* (Chung & Dunson, 2009) a la **predicción de series de tiempo funcionales**. La mezcla depende de covariables mediante un *gating* probit, lo que permite que la ley predictiva cambie de régimen, sea heterocedástica o multimodal según el estado del proceso.
+  
+  Qué incluye:
+  - **Representación funcional y FPCA** de las curvas (`scikit-fda`), con los scores como objeto de modelado
+  - **Muestreador MCMC en MATLAB** acoplado al paquete Python por archivos en disco (contrato `hyperparameters.json`, trazas `.mat`)
+  - **Evaluación en ventana móvil** con diez métricas en dos bloques: puntual (Bloque A) y distribucional/intervalos (Bloque B)
+  - **Comparación contra referencias**: FAR (autorregresión funcional) y Random Forest
+  - **Comportamientos predictivos**: predictivas multimodales leídas como opciones de pronóstico
+  - **Escenarios simulados** (TAR, GARCH, multimodalidad) y **datos reales**: tráfico I-94, precio SA1, PM2.5, Beijing, eólica SMARD y BTC
+
+  Pipeline por corrida: generación de datos → representación funcional → MCMC → convergencia → evaluación → comparación.
+
+- **`model_times_series_fd`** *(INACTIVA)*  
   Extensión de los modelos anteriores a **series de tiempo funcionales y multivariadas**, útiles para:
   - Análisis de comportamiento en el tiempo
   - Evolución de riesgo
