@@ -1,112 +1,88 @@
-# PSBPM-FD: PSBP extendido a series de tiempo funcionales
+# Mezcla de Probit Stick-Breaking para Series de Tiempo Funcionales (PSBPM-FD)
 
-Extensión del **Probit Stick-Breaking Process** (Chung & Dunson, 2009) a la predicción de series de tiempo funcionales. El paquete `model_psbp_fd` genera los datos de simulación, prepara la representación funcional, consume las trazas MCMC y evalúa las predicciones.
+Este repositorio implementa la predicción de series de tiempo funcionales mediante un **modelo de mezclas de Probit Stick-Breaking Process**, extensión de Chung & Dunson (2009) al caso en que las observaciones son curvas. El **muestreo MCMC ocurre en MATLAB** y el paquete Python genera los datos, prepara la representación funcional, consume las trazas y evalúa las predicciones. Las etapas se acoplan por archivos en disco.
 
-**El muestreo MCMC ocurre en MATLAB**, no en Python. Las etapas se acoplan por archivos en disco.
+## Modelo
+Cada curva se representa por sus scores de **componentes principales funcionales (FPCA)**, y la ley condicional de cada score dado el estado rezagado es una mezcla de regresiones normales cuyos pesos dependen de ese estado.
+
+**Expansión truncada de la curva:**  
+`X_t(τ) ≈ μ(τ) + Σ_m ξ_tm v_m(τ)`
+
+**Estado rezagado (orden q):**  
+`z_t = (ξ_{t-1}, ..., ξ_{t-q})`
+
+**Independencia condicional entre componentes:**  
+`f(ξ_t ∣ z_t) = Π_m f(ξ_tm ∣ z_t)`
+
+**Mezcla de regresiones normales por componente:**  
+`f(ξ_tm ∣ z_t) = Σ_h π_hm(z_t) N(ξ_tm ; β_0,hm + z_tᵀ β_hm, ν_hm⁻¹)`
+
+**Pesos probit stick-breaking:**  
+`π_hm(z) = Φ(η_hm(z)) Π_{l<h} [1 − Φ(η_lm(z))]`  
+`η_hm(z) = α_hm − Σ_j ρ_hmj |z_j − Γ_hmj|`
+
+La ley predictiva puede cambiar de régimen, ser heterocedástica o multimodal según el estado del proceso. La especificación completa, los hiperparámetros y el esquema de inferencia están en la tesis ([`reports/Tesis.pdf`](reports/Tesis.pdf)).
 
 ## Flujo de trabajo
-
 Cada corrida es una carpeta de `notebooks/` con cuatro o cinco notebooks y un paso MATLAB.
 
 | Paso | Archivo | Qué hace |
 |---|---|---|
-| 1 | `NNN_01_*.ipynb` | Genera o carga los datos, representación funcional, FPCA, datasets y contrato (`hyperparameters.json`). |
-| 2 | `psbp_fd_iteracion.m` | Lee el contrato y entrena con `psbp_train.m`. Escribe las trazas `.mat`. |
-| 3 | `NNN_03_convergencia.ipynb` | Diagnósticos de convergencia de las cadenas. |
-| 4 | `NNN_04_evaluacion.ipynb` | Predictiva del modelo y las diez métricas sobre la ventana móvil. |
-| 5 | `NNN_05_comparacion.ipynb` | Comparación contra FAR y Random Forest. |
-| 6 | `NNN_06_opciones.ipynb` | Comportamientos predictivos como opciones de pronóstico (sólo en 300–302 y 101–107). |
+| 1 | `NNN_01_*.ipynb` | Datos, representación funcional, FPCA y contrato (`hyperparameters.json`) |
+| 2 | `psbp_fd_iteracion.m` | Entrena con `psbp_train.m` y escribe las trazas `.mat` |
+| 3 | `NNN_03_convergencia.ipynb` | Convergencia de las cadenas |
+| 4 | `NNN_04_evaluacion.ipynb` | Predictiva y diez métricas en ventana móvil |
+| 5 | `NNN_05_comparacion.ipynb` | Comparación contra FAR y Random Forest |
+| 6 | `NNN_06_opciones.ipynb` | Comportamientos predictivos como opciones de pronóstico |
 
-## Instalación
+Las diez métricas se reparten en dos bloques: puntual (Bloque A) y distribucional/intervalos (Bloque B).
 
-Requiere **Python ≥ 3.11**. Los comandos se ejecutan desde la raíz del repositorio.
-
-```bash
-python -m venv .venv
+## Estructura del Repositorio
 ```
-
-Activar el entorno:
-
-```bash
-# Windows, PowerShell
-.venv\Scripts\Activate.ps1
-
-# Windows, Git Bash
-source .venv/Scripts/activate
-
-# Linux / macOS
-source .venv/bin/activate
-```
-
-Instalar el paquete en modo editable, con sus dependencias (`numpy`, `scipy`, `pandas`, `scikit-fda`, `scikit-learn`, `matplotlib`, `seaborn`, `jinja2`, `openpyxl`):
-
-```bash
-pip install -e .
-```
-
-Para correr las pruebas hace falta además `pytest`:
-
-```bash
-pip install -e ".[dev]"
-```
-
-Verificar la instalación:
-
-```bash
-python -c "import model_psbp_fd; print(model_psbp_fd.__version__, model_psbp_fd.__file__)"
-```
-
-La ruta impresa debe ser la de este repositorio. Si apunta a otra copia, reinstalar con `pip install -e .` desde la raíz.
-
-Hay una alternativa con conda en `environment.yml` (entorno `psbp_fd`). Para ejecutar los `.m` se necesita MATLAB por separado.
-
-## Pruebas
-
-```bash
-python -m pytest tests -q
-```
-
-Cubren las métricas de los Bloques A y B, el FAR, los predictores puntuales, los intervalos y los comportamientos predictivos.
-
-## Estructura
-
-```
-├── model_psbp_fd/              Paquete
-│   ├── pipelines/              Generadores de simulación y contrato de artefactos
-│   │   ├── sim_escenario_TAR.py, sim_escenario_GARCH.py, sim_escenario_C1.py
-│   │   ├── sim_scores_comun.py, sim_comun.py
-│   │   ├── artifacts.py        Escritura y lectura emparejadas de artefactos
-│   │   └── deprecated/         Generadores de corridas retiradas
-│   ├── functions_models/       Representación funcional, FPCA y estandarizador
-│   ├── models/
-│   │   ├── pspb_fd_v3/         Versión en uso: trazas → predictiva → curvas
-│   │   └── psbp_fd_v1/, psbp_fd_v2/   Versiones anteriores, sin uso
-│   ├── fit/                    Métricas, ventana móvil, convergencia, comparación
-│   ├── graphics/               Figuras
-│   └── utils/                  Rutas, cuadratura, álgebra lineal, trazas
+model_psbp_fd/
+├── model_psbp_fd/
+│   ├── pipelines/             # Generadores de simulación y contrato de artefactos
+│   ├── functions_models/      # Representación funcional, FPCA y estandarizador
+│   ├── models/                # Trazas → predictiva → curvas
+│   ├── fit/                   # Métricas, ventana móvil, convergencia, comparación
+│   ├── graphics/              # Figuras
+│   └── utils/                 # Rutas, cuadratura, álgebra lineal, trazas
 │
 ├── notebooks/
 │   ├── simulaciones/
-│   │   ├── 08_02 3 escenarios/ 200 (TAR), 201 (GARCH), 202 (multimodalidad)
-│   │   ├── 300–302_*           Reevaluación de 200–202 con todos los predictores e intervalos
-│   │   └── 00_* … 07_*         Corridas históricas
-│   ├── reales/
-│   │   ├── 101–107_*           Tráfico I-94, precio SA1, PM2.5, Beijing, eólica, BTC
-│   │   └── 01 …, 02 Antiguos … Corridas históricas
-│   └── auxiliar/               Descarga y consolidado de datos de Binance
+│   └── reales/
 │
-├── data/<dominio>/             raw/, processed/functional/, processed/predict/
-├── artefact/<dominio>/         hyperparameters.json, eval_config.json, trazas .mat
-├── reports/<dominio>/          Figuras y tablas por corrida
-├── docs/                       Tesis en LaTeX (compila en Overleaf)
-├── references/                 Código y notas de referencia de Chung & Dunson
-├── tests/
-├── pyproject.toml
-└── environment.yml
+├── data/                      # Datos (reales y simulados)
+│   ├── reales/
+│   └── simulaciones/
+│
+├── artefact/                  # Contratos y trazas MCMC (.mat)
+│   ├── reales/
+│   └── simulaciones/
+│
+├── reports/                   # Figuras y tablas por corrida
+│   ├── reales/
+│   ├── simulaciones/
+│   ├── Tesis.pdf              # Tesis compilada
+│   └── PRESENTACION_TESIS.pptx
+│
+├── references/                # Código y notas de referencia de Chung & Dunson
+├── tests/                     # Pruebas (pytest)
+│
+├── environment.yml            # Configuración de entorno
+├── pyproject.toml             # Configuración del proyecto
+└── README.md                  # Documento principal
 ```
 
-`<dominio>` es `simulaciones` o `reales`. Cada corrida usa el mismo identificador en `data/`, `artefact/` y `reports/`; lo construye `model_psbp_fd/utils/rutas.py`, y `config_paths.m` es su gemelo en MATLAB.
+### Aplicación
 
-## Referencia
+Se evalúa sobre **escenarios simulados** (TAR, GARCH y multimodalidad) y sobre **datos reales**: tráfico I-94, precio SA1, PM2.5, Beijing, eólica SMARD y BTC. Los comparadores son FAR (autorregresión funcional) y Random Forest.
 
-Chung, Y. y Dunson, D. B. (2009). Nonparametric Bayes conditional distribution modeling with variable selection. *Journal of the American Statistical Association*, 104(488), 1646–1660.
+## Documentos
+
+- **Tesis:** [`reports/Tesis.pdf`](reports/Tesis.pdf).
+- **Presentación:** [`reports/PRESENTACION_TESIS.pptx`](reports/PRESENTACION_TESIS.pptx).
+
+## Extra
+
+Este repositorio tiene la finalidad de documentar mi proyecto de tesis. Requiere **Python ≥ 3.11** (`pip install -e .` desde la raíz) y MATLAB por separado para ejecutar los `.m`. No sigue un formato estándar de documentación, por lo que **no se incluyeron módulos de ETL ni pipelines de validación de datos**.

@@ -12,6 +12,8 @@ __pycache__/
 dist/
 build/
 *.egg-info/
+.v_1/
+.v_2/
 
 # Jupyter
 .ipynb_checkpoints/
@@ -21,11 +23,15 @@ build/
 .idea/
 
 # C++
-*.pyd
 *.dll
 *.o
+
+# Presentaciones de trabajo (la final se versiona en reports/)
 ppts/
+
+# Fuente LaTeX de la tesis (la compilada va en reports/)
 docs/
+
 # Consolidado BTCUSDT (>100 MB, límite de GitHub); se reconstruye desde los anuales
 data/reales/raw/cripto_binance/BTCUSDT_5m_20200101_20260831.csv
 data/reales/raw/katerin_household/household_power_consumption.txt
