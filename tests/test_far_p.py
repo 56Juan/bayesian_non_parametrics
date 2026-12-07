@@ -111,6 +111,22 @@ def test_proporcion_de_varianza_define_d(far2):
     assert FARp(TAU, 1, varianza=0.99, max_componentes=2).ajustar(ent).d_ == 2
 
 
+def test_dos_modos_de_seleccion_de_d(far2):
+    ent, _, _ = far2
+    mv = FARp(TAU, 2, criterio="varianza", varianza=0.9).ajustar(ent)
+    mp = FARp(TAU, 2, criterio="prediccion", max_componentes=6).ajustar(ent)
+    assert mv.seleccion_["criterio"] == "varianza" and mv.varianza_explicada() >= 0.9 - 1e-9
+    err = mp.seleccion_["errores"]
+    assert mp.seleccion_["criterio"] == "prediccion" and mp.seleccion_["componentes"] == mp.d_
+    assert mp.d_ == min(err, key=err.get) and set(err) <= set(range(1, 7))
+    # sobre la dimension verdadera el error queda plano (componentes de ruido): no se exige un d exacto
+    assert mp.d_ >= K and err[K] <= 1.01 * err[mp.d_] and err[1] > 1.05 * err[K]
+    with pytest.raises(ValueError):
+        FARp(TAU, 1, componentes=3, criterio="prediccion")
+    with pytest.raises(ValueError):
+        FARp(TAU, 1, criterio="otro")
+
+
 def test_causalidad_y_forma(far2):
     ent, prueba, _ = far2
     m = FARp(TAU, 2, componentes=K).ajustar(ent)

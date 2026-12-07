@@ -3,7 +3,9 @@ import pytest
 
 from model_times_series_fd.fit.metricas import (
     METRICAS_A, METRICAS_B, evaluar, mpiw, picp, picp_simultaneo, rmse_f)
-from model_times_series_fd.models.far_clasico import FAR1Bosq, seleccionar_p
+from model_times_series_fd.models.far_clasico import (
+    FAR1Bosq, componentes_por_varianza, seleccionar_p, validar_por_prediccion)
+from model_times_series_fd.models.far_clasico.seleccion import bloques_de_validacion
 
 TAU = np.linspace(0, 1, 101)
 K = 4
@@ -130,6 +132,97 @@ def test_seleccion_de_p_evita_componentes_de_ruido():
     p, errores = seleccionar_p(X, TAU, p_max=8)
     assert 3 <= p <= 4
     assert errores[8] > errores[p]
+
+
+def test_estimador_de_bosq_es_pi_D_Cinv(datos):
+    """rho = pi^k D_n C_n^{-1} (C_n truncada a k autofunciones), armado en la grilla sin la clase."""
+    ent, prueba, _ = datos
+    k = 3
+    m = FAR1Bosq(TAU, k).ajustar(ent)
+    raiz_w, n = np.sqrt(m.w), len(ent)
+    Z = (ent - ent.mean(0)) * raiz_w                     # L2(w) -> R^G
+    C = Z.T @ Z / n
+    D = Z[1:].T @ Z[:-1] / (n - 1)                       # D_n x = (1/(n-1)) sum <X_i - mu, x>(X_{i+1} - mu)
+    lam, V = np.linalg.eigh(C)
+    lam, V = lam[::-1][:k], V[:, ::-1][:, :k]
+    rho = V @ (V.T @ D @ V) @ np.diag(1 / lam) @ V.T     # pi^k D C~^{-1}
+    esperado = ent.mean(0) + ((prueba - ent.mean(0)) * raiz_w @ rho.T) / raiz_w
+    assert np.allclose(m.lam_, lam)
+    assert np.allclose(m.predecir(prueba), esperado)
+
+
+def test_modo_varianza_explicada(datos):
+    ent, _, _ = datos
+    m = FAR1Bosq(TAU, criterio="varianza", varianza=0.95).ajustar(ent)
+    Z = (ent - ent.mean(0)) * np.sqrt(m.w)
+    lam = np.linalg.eigvalsh(Z.T @ Z / len(ent))[::-1]
+    acum = np.cumsum(lam) / lam.sum()
+    assert m.p == int(np.searchsorted(acum, 0.95)) + 1 == m.d_
+    assert acum[m.p - 1] >= 0.95 > acum[m.p - 2]
+    assert m.varianza_explicada() >= 0.95 - 1e-9
+    assert m.seleccion_["criterio"] == "varianza"
+    assert FAR1Bosq(TAU, criterio="varianza", varianza=0.5).ajustar(ent).p < m.p
+    assert FAR1Bosq(TAU, criterio="varianza", varianza=0.999, max_componentes=2).ajustar(ent).p == 2
+    assert FAR1Bosq(TAU).criterio == "varianza"          # sin p, el modo por defecto
+
+
+def test_modo_prediccion_coincide_con_seleccionar_p():
+    X, _ = simular(1500, seed=3)
+    m = FAR1Bosq(TAU, criterio="prediccion", max_componentes=8).ajustar(X)
+    p, errores = seleccionar_p(X, TAU, p_max=8)
+    assert m.p == p and 3 <= m.p <= 4
+    assert m.seleccion_["errores"] == errores and m.seleccion_["criterio"] == "prediccion"
+    assert m.p == min(errores, key=errores.get)
+    # el modelo final se reajusta con todo el entrenamiento, con el p elegido
+    assert np.allclose(m.A_, FAR1Bosq(TAU, p).ajustar(X).A_)
+
+
+def test_modo_prediccion_con_horizonte_y_pliegues():
+    X, _ = simular(1200, seed=4)
+    m = FAR1Bosq(TAU, criterio="prediccion", max_componentes=6, h_val=2, pliegues=3).ajustar(X)
+    assert m.seleccion_["h_val"] == 2 and m.seleccion_["pliegues"] == 3
+    assert set(m.seleccion_["errores"]) <= set(range(1, 7)) and 2 <= m.p <= 5
+
+
+def test_validacion_hacia_adelante_no_mira_el_futuro():
+    X, _ = simular(300)
+    vistos, origenes = [], []
+
+    class Espia:
+        m = 1
+
+        def __init__(self, c):
+            self.c = c
+
+        def ajustar(self, X):
+            vistos.append(len(X))
+            self.mu = X.mean(axis=0)
+            return self
+
+        def predecir(self, X, h=1, modo="iterado"):
+            origenes.append(len(X))
+            return np.tile(self.mu, (len(X), 1))
+
+    validar_por_prediccion(X, TAU, Espia, [1, 2], frac_val=0.2, pliegues=2)
+    assert vistos == [240, 270, 240, 270]                # ajusta solo con lo anterior a cada bloque
+    assert origenes == [30, 30, 30, 30]                  # un origen por cada curva a pronosticar
+    assert bloques_de_validacion(100, 0.2, 2) == [(80, 90), (90, 100)]
+
+
+def test_componentes_por_varianza_y_validaciones_de_modo():
+    d, acum = componentes_por_varianza(np.sqrt([6.0, 3.0, 1.0]), 0.85)
+    assert d == 2 and np.allclose(acum, [0.6, 0.9, 1.0])
+    assert componentes_por_varianza(np.sqrt([6.0, 3.0, 1.0]), 0.85, max_componentes=1)[0] == 1
+    with pytest.raises(ValueError):
+        FAR1Bosq(TAU, 3, criterio="varianza")            # con p dado el criterio es 'fijo'
+    with pytest.raises(ValueError):
+        FAR1Bosq(TAU, criterio="fijo")
+    with pytest.raises(ValueError):
+        FAR1Bosq(TAU, criterio="otro")
+    with pytest.raises(ValueError):
+        FAR1Bosq(TAU, varianza=0.0)
+    with pytest.raises(ValueError):
+        bloques_de_validacion(100, frac_val=1.5)
 
 
 def test_validaciones():

@@ -5,7 +5,21 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "model_times_series_fd"
 version = "0.1.0"
+description = "Modelos clasicos de series de tiempo funcionales (FAR, factores predictivos) y bases para curvas."
 requires-python = ">=3.10"
+dependencies = [
+    "numpy>=2.5",
+    "scipy>=1.18",
+    "pandas>=3.0",
+    "matplotlib>=3.11",
+]
 
-[tool.setuptools]
-packages = ["model_times_series_fd"]
+[project.optional-dependencies]
+notebooks = ["ipykernel>=7.3", "nbformat>=5.11"]
+tests = ["pytest>=9.1"]
+
+[tool.setuptools.packages.find]
+include = ["model_times_series_fd*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

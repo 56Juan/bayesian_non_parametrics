@@ -1,0 +1,23 @@
+,retorno,CIDR
+inicio,2025-01-01,2025-01-01
+fin,2026-08-31,2026-08-31
+ventana,180,180
+metodo,bosq,bosq
+curva,retorno,log_apertura
+unidad,1D,1D
+frecuencia,5min,5min
+base,,bspline
+horizontes,"(1, 2, 3)","(1, 2, 3)"
+p_max,10,10
+ks,"(1, 2, 3)","(1, 2, 3)"
+alphas,"(0.01, 0.1, 1.0, 10.0)","(0.01, 0.1, 1.0, 10.0)"
+frac_val,0.2,0.2
+nivel,0.95,0.95
+w,30,30
+p,3,2
+J,,114
+unidades_en_tramo,608,608
+G,288,288
+origenes,426,426
+primer_pronostico,2025-06-30,2025-06-30
+ultimo_pronostico,2026-08-29,2026-08-29

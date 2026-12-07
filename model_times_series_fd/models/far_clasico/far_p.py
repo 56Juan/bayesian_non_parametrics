@@ -3,8 +3,12 @@
     X_t - mu = sum_{i in rezagos} Psi_i (X_{t-i} - mu) + eps_t
 
 `rezagos` es un entero p (rezagos 1..p) o una lista (p. ej. [1, 7]). El numero de
-componentes d sale de `componentes` (entero) o de la proporcion de varianza
-`varianza`, siempre sobre el entrenamiento. Las curvas son filas de (T, G).
+componentes d tiene tres modos (`criterio`), siempre sobre el entrenamiento:
+  "fijo"       d = `componentes`.
+  "varianza"   menor d cuya proporcion de varianza explicada alcanza `varianza`.
+  "prediccion" d que minimiza el RMSE_F de pronostico en validacion hacia adelante
+               (candidatos 1..max_componentes, 10 por defecto).
+Las curvas son filas de (T, G).
 """
 
 from __future__ import annotations
@@ -13,11 +17,14 @@ import itertools
 
 import numpy as np
 
-from ...fit.metricas import rmse_f
 from ...utils.quadrature import como_dominio
 from .far1 import _curvas
+from .seleccion import (bloques_de_validacion, componentes_por_varianza, resolver_modo,
+                        validar_por_prediccion)
 
 __all__ = ["FARp", "seleccionar_far_p"]
+
+_D_MAX_PREDICCION = 10
 
 
 def _lista_rezagos(rezagos) -> list[int]:
@@ -33,9 +40,13 @@ def _lista_rezagos(rezagos) -> list[int]:
 class FARp:
     def __init__(self, tau, rezagos=1, componentes: int | None = None,
                  varianza: float = 0.95, max_componentes: int | None = None,
-                 pesos_tau=None):
-        if componentes is None and not 0 < varianza <= 1:
+                 pesos_tau=None, *, criterio: str | None = None, frac_val: float = 0.2,
+                 pliegues: int = 1, h_val: int = 1):
+        self.criterio = resolver_modo(componentes, criterio, "componentes")
+        if self.criterio == "varianza" and not 0 < varianza <= 1:
             raise ValueError("varianza debe estar en (0, 1].")
+        if max_componentes is not None and max_componentes < 1:
+            raise ValueError("max_componentes debe ser >= 1.")
         self.dominio = como_dominio(tau, pesos_tau)
         self.tau, self.w = self.dominio.tau, self.dominio.w
         if np.any(self.w <= 0):
@@ -45,7 +56,9 @@ class FARp:
         self.componentes = componentes
         self.varianza = varianza
         self.max_componentes = max_componentes
+        self.frac_val, self.pliegues, self.h_val = float(frac_val), int(pliegues), int(h_val)
         self.mu_ = self.v_ = self.lam_ = self.scores_ = self.A_ = None
+        self.seleccion_ = None
 
     # ---------- ajuste ----------
     def ajustar(self, X) -> "FARp":
@@ -59,17 +72,11 @@ class FARp:
         raiz_w = np.sqrt(self.w)
         Z = (X - self.mu_) * raiz_w
         _, s, Vt = np.linalg.svd(Z, full_matrices=False)
-        acum = np.cumsum(s**2) / np.sum(s**2)
-        if self.componentes is not None:
-            d = int(self.componentes)
-        else:
-            d = int(np.searchsorted(acum, self.varianza - 1e-12)) + 1
-        if self.max_componentes is not None:
-            d = min(d, int(self.max_componentes))
-        d = max(1, min(d, s.size))
+        d = max(1, min(self._elegir_d(X, s), s.size))
         if d * len(L) >= T - m - 1:
             raise ValueError(f"d={d} componentes x {len(L)} rezagos exceden las "
                              f"{T - m} observaciones; bajar componentes o rezagos.")
+        self.seleccion_["componentes"] = d
         Vt = Vt[:d]
         signo = np.sign(Vt[np.arange(d), np.abs(Vt).argmax(axis=1)])
         Vt = Vt * signo[:, None]
@@ -81,6 +88,27 @@ class FARp:
         self.B_ = self._regresion(1)
         self.A_ = {i: self.B_[a * d:(a + 1) * d].T for a, i in enumerate(L)}
         return self
+
+    def _elegir_d(self, X, s) -> int:
+        """Resuelve d segun el criterio; deja la informacion de la eleccion en `seleccion_`."""
+        tope = self.max_componentes
+        if self.criterio == "fijo":
+            d = int(self.componentes)
+            self.seleccion_ = {"criterio": "fijo"}
+        elif self.criterio == "varianza":
+            d, acum = componentes_por_varianza(s, self.varianza)
+            self.seleccion_ = {"criterio": "varianza", "varianza": self.varianza,
+                               "varianza_acumulada": acum[:50]}
+        else:
+            d, errores = validar_por_prediccion(
+                X, self.dominio, lambda c: FARp(self.dominio, self.rezagos_, componentes=c),
+                range(1, (tope or _D_MAX_PREDICCION) + 1), self.h_val, "iterado",
+                self.frac_val, self.pliegues)
+            self.seleccion_ = {"criterio": "prediccion", "errores": errores,
+                               "h_val": self.h_val, "frac_val": self.frac_val,
+                               "pliegues": self.pliegues}
+            return d
+        return d if tope is None else min(d, int(tope))
 
     def _regresion(self, h: int) -> np.ndarray:
         """B (d*k, d): xi_{t+h} ~ [xi_{t+1-i}]_{i in rezagos} @ B, por MCO."""
@@ -180,27 +208,20 @@ class FARp:
 
 def seleccionar_far_p(X, tau, p_max: int, varianzas=(0.90, 0.95, 0.99),
                       frac_val: float = 0.2, pesos_tau=None,
-                      max_componentes: int | None = None) -> tuple[dict, dict]:
-    """Elige (p, varianza) por RMSE_F a un paso en el final del entrenamiento.
+                      max_componentes: int | None = None, pliegues: int = 1,
+                      h: int = 1) -> tuple[dict, dict]:
+    """Elige (p, varianza) por RMSE_F de pronostico en el final del entrenamiento.
 
-    Devuelve ({'rezagos': p, 'varianza': v, 'componentes': d}, {(p, v): rmse}).
+    Devuelve ({'rezagos': p, 'varianza': v, 'componentes': d}, {(p, v): rmse}), con d el
+    numero de componentes de esa combinacion ajustada con el primer tramo de entrenamiento.
     Las combinaciones que sobreparametrizan se saltan.
     """
+    dom = como_dominio(tau, pesos_tau)
     X = np.asarray(X, dtype=float)
-    n = X.shape[0]
-    n0 = n - max(int(round(frac_val * n)), 2)
-    errores, mejor = {}, None
-    for p, v in itertools.product(range(1, p_max + 1), varianzas):
-        try:
-            m = FARp(tau, p, varianza=v, max_componentes=max_componentes,
-                     pesos_tau=pesos_tau).ajustar(X[:n0])
-            pred = m.predecir(X[n0 - p:n - 1])
-        except ValueError:
-            continue
-        errores[(p, v)] = rmse_f(X[n0:], pred, tau, pesos_tau)
-        if mejor is None or errores[(p, v)] < errores[mejor[0]]:
-            mejor = ((p, v), m.d_)
-    if mejor is None:
-        raise ValueError("Ninguna combinacion es ajustable con este entrenamiento.")
-    (p, v), d = mejor
+    candidatos = list(itertools.product(range(1, int(p_max) + 1), varianzas))
+    (p, v), errores = validar_por_prediccion(
+        X, dom, lambda c: FARp(dom, c[0], varianza=c[1], max_componentes=max_componentes),
+        candidatos, h, "iterado", frac_val, pliegues)
+    a0 = bloques_de_validacion(X.shape[0], frac_val, pliegues)[0][0]
+    d = FARp(dom, p, varianza=v, max_componentes=max_componentes).ajustar(X[:a0]).d_
     return {"rezagos": p, "varianza": v, "componentes": d}, errores
