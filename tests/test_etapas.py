@@ -13,7 +13,7 @@ from model_times_series_fd.pipelines.etapas import (comparar_bases, estacionalid
                                                     evaluar_modelos, guardar_configuracion,
                                                     ljung_box_residuos, pruebas_dm, representar,
                                                     resumen_por_horizonte, resumen_principal,
-                                                    sin_atipicos, subconjunto, unir_evaluaciones)
+                                                    unir_evaluaciones)
 from model_times_series_fd.utils.quadrature import Dominio
 
 G = 24
@@ -140,7 +140,7 @@ def test_evaluar_modelos_alinea_y_suma_la_estacionalidad():
     assert len(dm) == 7 + 6 * 2                           # h = 1: 7 rivales; h = 3: 6 rivales x 2 modos
 
 
-def test_resumen_principal_y_sensibilidad_sin_atipicos():
+def test_resumen_principal():
     X = far1(260)
     i_ini = 200
     gem, _ = seleccionar_gemelas(X[:i_ini], DOM)
@@ -156,17 +156,6 @@ def test_resumen_principal_y_sensibilidad_sin_atipicos():
                              ev["perdidas"][(f.mejor_gemela, 1, "iterado")], 1)
     assert np.isclose(f.dm, est)
 
-    u = pd.date_range("2020-01-01", periods=len(X), freq="D")
-    masc = sin_atipicos(u, i_ini, [u[i_ini - 1], u[i_ini + 10]], desfases=(1, 3))
-    assert list(np.flatnonzero(~masc)) == [0, 2, 10, 11, 13]         # el del entrenamiento saca 0 y 2
-    sub = subconjunto(ev, masc, DOM)
-    assert sub["obs"].shape[0] == masc.sum() and sub["ventanas"] is None
-    assert np.array_equal(sub["perdidas"][("KO", 3, "directo")],
-                          ev["perdidas"][("KO", 3, "directo")][masc])
-    pd.testing.assert_frame_equal(subconjunto(ev, np.ones(60, bool), DOM)["tabla"], ev["tabla"])
-    assert len(resumen_principal(sub, "KO")) == len(r)
-    with pytest.raises(ValueError):
-        subconjunto(ev, masc[:-1], DOM)
 
 
 def test_estacionalidad_semanal_solo_usa_entrenamiento():

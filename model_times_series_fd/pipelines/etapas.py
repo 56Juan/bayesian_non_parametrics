@@ -4,8 +4,7 @@ Cada notebook: 1 parámetros (`guardar_configuracion`), 2 datos y partición
 (`datos.conjuntos`), 3 base y representación (`comparar_bases`, `representar`),
 4 entrenamiento (en el notebook, con su método; aquí `estacionalidad_semanal`) y
 5 evaluación (`evaluar_modelos`, `resumen_por_horizonte`, `pruebas_dm`,
-`resumen_principal`, `ljung_box_residuos`; sensibilidad sin días atípicos con `sin_atipicos`
-y `subconjunto`). Todo lo que se estima usa sólo las filas < i_ini.
+`resumen_principal`, `ljung_box_residuos`). Todo lo que se estima usa sólo las filas < i_ini.
 """
 
 from __future__ import annotations
@@ -27,8 +26,8 @@ from .pronostico import pronostico_modelo
 
 __all__ = ["guardar_configuracion", "construir_base", "comparar_bases", "representar",
            "estacionalidad_semanal", "evaluar_modelos", "unir_evaluaciones",
-           "resumen_por_horizonte", "pruebas_dm", "resumen_principal", "sin_atipicos",
-           "subconjunto", "ljung_box_residuos"]
+           "resumen_por_horizonte", "pruebas_dm", "resumen_principal",
+           "ljung_box_residuos"]
 
 BASES = ("bspline", "fourier", "fpca")
 
@@ -259,35 +258,6 @@ def resumen_principal(ev: dict, principal: str, gemelas: str = r"^T\d", banda: s
                           "dm": est, "dm_p_valor": p, "picp": fila["picp"],
                           "mpiw": fila["mpiw"], "winkler": fila["winkler"]})
     return pd.DataFrame(filas)
-
-
-def sin_atipicos(unidades, i_ini: int, dias, desfases=(1,)) -> np.ndarray:
-    """Máscara de la prueba (filas i_ini..T-1), False en los `dias` y en los días d + k,
-    k en `desfases`: los pronósticos cuyo estado de origen contiene un día atípico (a h y con
-    rezago i, el origen de t incluye t - h - i + 1). Un día atípico del entrenamiento también
-    saca de la prueba los días que parten de él."""
-    d = pd.DatetimeIndex(pd.to_datetime(dias)).normalize()
-    fuera = d.append([d + pd.Timedelta(days=int(k)) for k in desfases])
-    return ~pd.DatetimeIndex(unidades)[i_ini:].normalize().isin(fuera)
-
-
-def subconjunto(ev: dict, mascara, tau, nivel: float = 0.95, pesos_tau=None) -> dict:
-    """La evaluación `ev` sólo en los días de la prueba con `mascara` True: recalcula la tabla
-    y recorta pérdidas, pronósticos y observaciones (para `resumen_principal` y `pruebas_dm`).
-    Sin ventanas móviles, porque los días que quedan no son contiguos. El nivel de las bandas
-    debe ser el de `evaluar_modelos`; Diebold-Mariano sobre la serie recortada es aproximado."""
-    dom = como_dominio(tau, pesos_tau)
-    m = np.asarray(mascara, dtype=bool)
-    if m.shape != (ev["obs"].shape[0],):
-        raise ValueError("mascara debe tener un valor por día de la prueba.")
-    obs, filas, pron = ev["obs"][m], [], {}
-    for (nombre, h, modo, banda), (pred, li, ls) in ev["pronosticos"].items():
-        pron[(nombre, h, modo, banda)] = (pred[m], li[m], ls[m])
-        filas.append({"modelo": nombre, "h": h, "modo": modo, "banda": banda,
-                      **evaluar(obs, pred[m], dom, li[m], ls[m], nivel)})
-    return {"tabla": pd.DataFrame(filas), "ventanas": None,
-            "perdidas": {k: L[m] for k, L in ev["perdidas"].items()},
-            "pronosticos": pron, "obs": obs, "i_ini": ev["i_ini"], "mascara": m}
 
 
 def ljung_box_residuos(E, tau, rezagos=(7, 14), pesos_tau=None) -> pd.DataFrame:

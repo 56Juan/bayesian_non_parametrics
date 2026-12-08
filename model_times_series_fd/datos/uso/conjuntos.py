@@ -18,13 +18,12 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
-from ...utils.quadrature import pesos_normalizados
 from ..rutas import CACHE_ELECTRICIDAD, RUTA_BEIJING, RUTA_BTC, RUTA_ELECTRICIDAD
 from .beijing import curvas_beijing, leer_beijing
 from .binance import curvas_por_unidad, leer_velas
 from .electricidad import curvas_electricidad, leer_electricidad
 
-__all__ = ["CONJUNTOS", "Conjunto", "cargar_conjunto", "particion", "revisar_curvas", "atipicos"]
+__all__ = ["CONJUNTOS", "Conjunto", "cargar_conjunto", "particion", "revisar_curvas"]
 
 CONJUNTOS = {
     "btc": {"corte": "2025-01-01", "curva": "log_vol", "frecuencia": "1h"},
@@ -126,14 +125,3 @@ def revisar_curvas(X, unidades, incompleto=None, i_ini: int | None = None) -> pd
                   "primer_dia_prueba": u[i_ini].date()})
     return pd.Series(r, dtype=object)
 
-
-def atipicos(X, unidades, tau, umbral: float = 4.0, semanas: int = 4) -> pd.DataFrame:
-    """Días cuyo nivel ∫X_t se aleja del de su mismo día de la semana (mediana de +-`semanas`
-    semanas) más de `umbral` desviaciones robustas: feriados, cortes, errores de registro."""
-    nivel = pd.Series(np.asarray(X, float) @ pesos_normalizados(tau), index=pd.DatetimeIndex(unidades))
-    vecinos = [nivel.shift(7 * k, freq="D").reindex(nivel.index)
-               for k in range(-semanas, semanas + 1) if k]
-    r = nivel - pd.concat(vecinos, axis=1).median(axis=1)
-    z = (r - r.median()) / (1.4826 * (r - r.median()).abs().median())
-    z = z[z.abs() > umbral].sort_index()
-    return pd.DataFrame({"dia": z.index, "z": z.to_numpy(), "dia_semana": z.index.day_name()})

@@ -3,7 +3,7 @@ import pandas as pd
 import pytest
 
 from model_times_series_fd.datos import (CACHE_ELECTRICIDAD, RUTA_BEIJING, RUTA_BTC, RUTA_ELECTRICIDAD,
-                                         atipicos, cargar_conjunto, corregir_cambio_hora,
+                                         cargar_conjunto, corregir_cambio_hora,
                                          leer_electricidad, particion, revisar_curvas)
 
 
@@ -15,14 +15,11 @@ def test_particion():
             particion(u, corte)
 
 
-def test_revisar_curvas_y_atipicos():
+def test_revisar_curvas():
     u = pd.date_range("2020-01-01", periods=120, freq="D").delete([10, 11])
     X = np.ones((u.size, 24)) + 0.01 * np.random.default_rng(0).normal(size=(u.size, 24))
-    X[50] += 5
     r = revisar_curvas(X, u, np.zeros(u.size, bool), i_ini=100)
     assert r["dias_faltantes"] == 2 and r["duplicados"] == 0 and r["prueba"] == u.size - 100
-    a = atipicos(X, u, np.arange(1, 25) / 24)
-    assert list(a.dia) == [u[50]]
 
 
 def test_cambio_de_hora_sintetico():

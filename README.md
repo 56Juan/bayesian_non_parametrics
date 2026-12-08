@@ -93,7 +93,7 @@ model_times_series_fd/
 ├── bases/                 BaseBSpline, BaseFourier, BaseFPCA, Suavizador, elegir_K   (splinets, wavelets: vacías)
 ├── fit/                   metricas (las 10 métricas, evaluar, evaluar_ventanas), pruebas (diebold_mariano, ljung_box)
 ├── utils/quadrature.py    pesos_trapezoidales, pesos_normalizados, Dominio, como_dominio
-├── datos/                 binance, beijing, electricidad; conjuntos (cargar_conjunto, revisar_curvas, atipicos)
+├── datos/                 binance, beijing, electricidad; conjuntos (cargar_conjunto, revisar_curvas)
 ├── pipelines/             etapas (notebooks por método), corrida, rodante, experimento, pronostico, fgarch, far_fgarch
 └── graphics/              etapas (notebooks por método), far (experimento rodante), fgarch (FAR + FGARCH)
 ```
@@ -745,17 +745,11 @@ rival, y `etapas.ljung_box_residuos` aplica la segunda al nivel $\int e_t$ y a l
 `etapas.resumen_principal` junta, por horizonte y modo, el error del modelo principal, la mejor gemela
 en la prueba (un rival conservador, porque se elige mirando la prueba) y Diebold–Mariano contra ella.
 
-Para medir cuánto depende un resultado de unos pocos días, `etapas.sin_atipicos(unidades, i_ini, dias,
-desfases)` arma una máscara de la prueba sin los días atípicos ni los $d+k$, $k$ en `desfases`, cuyo
-pronóstico parte de un estado con un día atípico. `etapas.subconjunto(ev, mascara, tau)` recalcula la
-evaluación sólo en esos días. Es un análisis ex post: los días salen de `datos.atipicos` sobre la serie
-completa y no se usan para ajustar ni para elegir nada.
-
 ### Pipelines de evaluación
 
 | Pipeline | Qué hace |
 |---|---|
-| `etapas` | las etapas de los notebooks por método: `comparar_bases` (error de reconstrucción contra $K$), `representar` ($K$ por GCV o varianza con el entrenamiento), `estacionalidad_semanal`, `evaluar_modelos` (todos los modelos ya ajustados, por $h$, modo y banda, con ventanas móviles y pérdidas diarias), `unir_evaluaciones`, `resumen_por_horizonte`, `pruebas_dm`, `resumen_principal`, `sin_atipicos` y `subconjunto` (sensibilidad sin días atípicos), `ljung_box_residuos`, `guardar_configuracion` |
+| `etapas` | las etapas de los notebooks por método: `comparar_bases` (error de reconstrucción contra $K$), `representar` ($K$ por GCV o varianza con el entrenamiento), `estacionalidad_semanal`, `evaluar_modelos` (todos los modelos ya ajustados, por $h$, modo y banda, con ventanas móviles y pérdidas diarias), `unir_evaluaciones`, `resumen_por_horizonte`, `pruebas_dm`, `resumen_principal`, `ljung_box_residuos`, `guardar_configuracion` |
 | `corrida.ajustar_far`, `corrida.evaluar_corrida` | un ajuste con todo el entrenamiento: `FARp` con rezagos y proporción de varianza elegidos en validación; evalúa el FAR iterado y directo, con banda puntual y simultánea, contra media, cero y persistencia |
 | `rodante.pronostico_rodante`, `rodante.tabla_rodante` | en cada origen reajusta con las últimas `ventana` curvas y pronostica $t+1,\dots,t+H$; `fabrica` acepta cualquier modelo con la interfaz del FAR |
 | `experimento.Configuracion`, `ejecutar`, `resumen` | experimento rodante configurable: fechas, ventana, `metodo` (`"bosq"` o `"ko"`), curva, suavizado opcional y `criterio` / `varianza` del FAR. Los hiperparámetros se eligen en la primera ventana y quedan fijos |
@@ -780,8 +774,7 @@ resumen(res_rod)
 **Tres conjuntos.** `datos.cargar_conjunto(nombre, corte=None, **opciones)` devuelve un `Conjunto`
 con las curvas `X` $(T, G)$, los días `unidades`, la grilla `tau`, los días `incompleto` y `corte`,
 el primer día de prueba; `i_ini` es el número de días de entrenamiento y `revisar()` resume huecos de
-calendario, duplicados, valores no finitos y días incompletos. `atipicos(X, unidades, tau)` marca los
-días cuyo nivel se aleja del de su mismo día de la semana (±4 semanas) más de 4 desviaciones robustas.
+calendario, duplicados, valores no finitos y días incompletos.
 
 | `nombre` | Curva por defecto | $G$ | Días | Entrenamiento / prueba |
 |---|---|---|---|---|
@@ -880,12 +873,11 @@ plt.show()
 
 Los notebooks por método comparten estructura: **0** imports; **1** parámetros en una sola celda,
 guardados en `artefact/reales/<NN>_<nombre>/config.json`; **2** datos y partición (`cargar_conjunto`,
-revisión de huecos y atípicos); **3** base y representación, sólo con el entrenamiento
+revisión de huecos); **3** base y representación, sólo con el entrenamiento
 (`comparar_bases`, `representar`); **4** entrenamiento: hiperparámetros del método por validación hacia
 adelante, con y sin la media del día de la semana, gemelas y diagnóstico (núcleo, radio espectral,
 Ljung–Box de los residuos); **5** evaluación en la prueba contra referencias y gemelas (métricas por
-horizonte, modo y banda, ventanas móviles, Diebold–Mariano, resumen contra la mejor gemela y su
-sensibilidad sin días atípicos). La variante principal de cada conjunto es la de menor error de
+horizonte, modo y banda, ventanas móviles, Diebold–Mariano, resumen contra la mejor gemela). La variante principal de cada conjunto es la de menor error de
 validación, sin mirar la prueba.
 
 Los notebooks sólo orquestan; el cálculo vive en el paquete. Los resultados van a
@@ -934,8 +926,7 @@ Los tests (`python -m pytest tests -q`) comprueban, entre otras cosas:
   pérdidas, la estacionalidad semanal y la alineación de `evaluar_modelos` cuadran con el cálculo a
   mano; Diebold–Mariano con $h=1$ es la fórmula HLN y separa dos pronósticos con distinta pérdida;
   Ljung–Box distingue ruido de un AR. `resumen_principal` toma la mejor gemela de la prueba y su
-  Diebold–Mariano; `sin_atipicos` saca también los días que parten de un atípico del entrenamiento, y
-  `subconjunto` con todos los días reproduce la tabla original. Con los datos: 159 clientes y seis cambios de hora en
+  Diebold–Mariano. Con los datos: 159 clientes y seis cambios de hora en
   electricidad (las curvas coinciden con las de los experimentos exploratorios), y las particiones y
   tamaños de los tres conjuntos.
 
