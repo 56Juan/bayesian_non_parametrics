@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 
 from ..fit.metricas import evaluar, evaluar_ventanas
-from ..models.far_clasico import FARp
+from ..models.far.far_bosq import FARp
 
 __all__ = ["origenes_tramo", "pronostico_rodante", "tabla_rodante"]
 

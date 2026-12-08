@@ -2,8 +2,8 @@ import numpy as np
 import pytest
 
 from model_times_series_fd.fit.metricas import rmse_f
-from model_times_series_fd.models.far_clasico import FARp
-from model_times_series_fd.models.far_variantes import FactoresPredictivos, seleccionar_factores
+from model_times_series_fd.models.far.far_bosq import FARp
+from model_times_series_fd.models.far.far_ko import FactoresPredictivos, seleccionar_factores
 
 TAU = np.linspace(0, 1, 40)
 E_RUIDO = np.sqrt(2) * np.sin(np.pi * TAU)             # mucha varianza, sin dinamica

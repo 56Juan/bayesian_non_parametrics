@@ -3,9 +3,9 @@ import pytest
 
 from model_times_series_fd.fit.metricas import (
     METRICAS_A, METRICAS_B, evaluar, mpiw, picp, picp_simultaneo, rmse_f)
-from model_times_series_fd.models.far_clasico import (
-    FAR1Bosq, componentes_por_varianza, seleccionar_p, validar_por_prediccion)
-from model_times_series_fd.models.far_clasico.seleccion import bloques_de_validacion
+from model_times_series_fd.models.far.comun import bloques_de_validacion, validar_por_prediccion
+from model_times_series_fd.models.far.far_bosq import (
+    FAR1Bosq, componentes_por_varianza, seleccionar_p)
 
 TAU = np.linspace(0, 1, 101)
 K = 4

@@ -149,8 +149,8 @@ def _medias(Y_ent, tau, p_max: int = 8, criterio_far: str = "prediccion",
     El FAR de Bosq fija sus componentes por `criterio_far`: "prediccion" (RMSE_F en
     validacion hacia adelante, candidatos 1..p_max) o "varianza" (proporcion explicada).
     """
-    from ..models.far_clasico import FAR1Bosq
-    from ..models.far_variantes import FactoresPredictivos, seleccionar_factores
+    from ..models.far.far_bosq import FAR1Bosq
+    from ..models.far.far_ko import FactoresPredictivos, seleccionar_factores
     bosq = FAR1Bosq(tau, criterio=criterio_far, varianza=varianza_far,
                     max_componentes=p_max).ajustar(Y_ent)
     hp, _ = seleccionar_factores(Y_ent, tau)

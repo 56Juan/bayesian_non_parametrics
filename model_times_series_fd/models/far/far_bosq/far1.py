@@ -12,31 +12,29 @@ El truncamiento k tiene tres modos (`criterio`):
   "varianza"   menor k cuya proporcion de varianza explicada alcanza `varianza`.
   "prediccion" k que minimiza el RMSE_F de pronostico en validacion hacia adelante.
 Todo (mu, autofunciones, Psi, k) sale del tramo de entrenamiento. Las curvas son filas de
-una matriz (T, G) sobre la grilla `tau`; las integrales usan `utils.quadrature`.
+una matriz (T, G) sobre la grilla `tau`; las integrales usan `utils.quadrature`. Los
+intervalos vienen del contrato `comun.ModeloFAR`.
+
+Forma comun con Kargin-Onatski y la CCA: Psi = sum_{j<=k} a_j (x) b_j, (a (x) b) g = <g, b> a,
+con pesos b_j = v_j / sqrt(lambda_j) (C_0-ortonormales) y cargas a_j = pi^k D_n b_j
+(con `metodo="mco"`, a_j sale de la regresion en scores). Tras ajustar: `pesos_` y `cargas_`
+(k, G) como funciones de tau, `criterio_` = todos los lambda_j y `nucleo()`.
 """
 
 from __future__ import annotations
 
 import numpy as np
 
-from ...utils.quadrature import como_dominio
-from .seleccion import componentes_por_varianza, resolver_modo, validar_por_prediccion
+from ....utils.quadrature import como_dominio
+from ..comun import ModeloFAR, curvas, validar_por_prediccion
+from .seleccion import componentes_por_varianza, resolver_modo
 
 __all__ = ["FAR1Bosq", "seleccionar_p"]
 
 _P_MAX_PREDICCION = 10
 
 
-def _curvas(X, G: int) -> np.ndarray:
-    X = np.asarray(X, dtype=float)
-    if X.ndim == 1:
-        X = X[None, :]
-    if X.ndim != 2 or X.shape[1] != G:
-        raise ValueError(f"X debe ser (n, {G}); recibido {X.shape}.")
-    return X
-
-
-class FAR1Bosq:
+class FAR1Bosq(ModeloFAR):
     """Estimador de Bosq: Psi restringido a las p primeras autofunciones de C_0.
 
     `p` fija el numero de componentes. Sin `p`, `criterio` elige: "varianza" (por defecto,
@@ -50,10 +48,7 @@ class FAR1Bosq:
                  pliegues: int = 1, h_val: int = 1):
         if metodo not in ("yw", "mco"):
             raise ValueError("metodo debe ser 'yw' o 'mco'.")
-        self.dominio = como_dominio(tau, pesos_tau)
-        self.tau, self.w = self.dominio.tau, self.dominio.w
-        if np.any(self.w <= 0):
-            raise ValueError("Los pesos de cuadratura deben ser positivos.")
+        super().__init__(tau, pesos_tau, 1)
         self.criterio = resolver_modo(p, criterio, "p")
         if self.criterio == "varianza" and not 0 < varianza <= 1:
             raise ValueError("varianza debe estar en (0, 1].")
@@ -62,7 +57,6 @@ class FAR1Bosq:
         self._p_fijo = None if p is None else int(p)
         self.p = self._p_fijo                            # tras ajustar: el p resuelto
         self.d_ = self.p                                 # componentes (misma interfaz que FARp)
-        self.m = 1                                       # rezago maximo
         self.metodo = metodo
         self.varianza, self.max_componentes = float(varianza), max_componentes
         self.frac_val, self.pliegues, self.h_val = float(frac_val), int(pliegues), int(h_val)
@@ -72,7 +66,7 @@ class FAR1Bosq:
     # ---------- ajuste ----------
     def ajustar(self, X) -> "FAR1Bosq":
         G = self.tau.size
-        X = _curvas(X, G)
+        X = curvas(X, G)
         T = X.shape[0]
         tope = min(T - 2, G)
         if tope < 1:
@@ -90,10 +84,14 @@ class FAR1Bosq:
         signo = np.sign(Vt[np.arange(p), np.abs(Vt).argmax(axis=1)])
         Vt = Vt * signo[:, None]                         # signo determinista
         self.var_total_ = float(np.sum(s**2) / T)        # traza de C_0
-        self.lam_ = s[:p] ** 2 / T
+        self.criterio_ = s**2 / T                        # todos los lambda_j
+        self.lam_ = self.criterio_[:p]
         self.v_ = Vt / raiz_w                            # autofunciones (p, G)
         self.scores_ = Z @ Vt.T                          # (T, p)
         self.A_ = self._operador(1)
+        raiz_l = np.sqrt(self.lam_)
+        self.pesos_ = self.v_ / raiz_l[:, None]          # b_j = v_j / sqrt(lambda_j)
+        self.cargas_ = (self.A_ * raiz_l).T @ self.v_    # a_j = sum_l A_lj sqrt(lambda_j) v_l
         return self
 
     def _elegir_p(self, X, s, tope: int) -> int:
@@ -130,7 +128,7 @@ class FAR1Bosq:
 
     # ---------- coordenadas ----------
     def proyectar(self, X) -> np.ndarray:
-        X = _curvas(X, self.tau.size)
+        X = curvas(X, self.tau.size)
         return ((X - self.mu_) * self.w) @ self.v_.T
 
     def reconstruir(self, xi) -> np.ndarray:
@@ -151,36 +149,10 @@ class FAR1Bosq:
             raise ValueError("modo debe ser 'iterado' o 'directo'.")
         return self.reconstruir(self.proyectar(X) @ M.T)
 
-    def intervalos(self, X, h: int = 1, modo: str = "iterado", nivel: float = 0.95,
-                   tipo: str = "puntual", residuos=None):
-        """(pred, li, ls) sumando al pronostico cuantiles de los residuos de entrenamiento.
-
-        tipo="puntual": cuantiles por tau (cobertura por punto).
-        tipo="simultaneo": pred + m(tau) +- c s(tau), con c el cuantil `nivel` de
-        max_tau |e - m| / s sobre las curvas residuales (cobertura de la curva entera).
-        `residuos` (n, G) permite calibrar con otros residuos; por defecto, los del
-        entrenamiento a horizonte h, que subestiman el error fuera de muestra.
-        """
-        if not 0 < nivel < 1:
-            raise ValueError("nivel debe estar en (0, 1).")
-        E = self.residuos(self.X_ent_, h, modo) if residuos is None else _curvas(residuos, self.tau.size)
-        pred = self.predecir(X, h, modo)
-        a = 1.0 - nivel
-        if tipo == "puntual":
-            lo, hi = np.quantile(E, [a / 2, 1 - a / 2], axis=0)
-        elif tipo == "simultaneo":
-            m = E.mean(axis=0)
-            s = np.maximum(E.std(axis=0, ddof=1), 1e-12)
-            c = np.quantile(np.max(np.abs(E - m) / s, axis=1), nivel)
-            lo, hi = m - c * s, m + c * s
-        else:
-            raise ValueError("tipo debe ser 'puntual' o 'simultaneo'.")
-        return pred, pred + lo, pred + hi
-
     # ---------- diagnostico ----------
     def residuos(self, X, h: int = 1, modo: str = "iterado") -> np.ndarray:
         """eps_{t+h} = X_{t+h} - pronostico desde X_t, sobre una secuencia contigua X."""
-        X = _curvas(X, self.tau.size)
+        X = curvas(X, self.tau.size)
         return X[h:] - self.predecir(X[:-h], h, modo)
 
     def radio_espectral(self) -> float:
@@ -189,9 +161,21 @@ class FAR1Bosq:
     def varianza_explicada(self) -> float:
         return float(self.lam_.sum() / self.var_total_)
 
+    def proporcion_explicada(self) -> float:
+        """sum_{j<=p} lambda_j / sum_j lambda_j (igual a `varianza_explicada`)."""
+        return float(self.criterio_[:self.p].sum() / self.criterio_.sum())
+
+    def nucleo(self, rezago: int | None = None) -> np.ndarray:
+        """psi(tau_i, s_j) en la grilla (G, G): (Psi f)(tau) = int psi(tau, s) f(s) ds."""
+        if self.A_ is None:
+            raise RuntimeError("Ajustar el modelo antes de pedir el nucleo.")
+        if rezago not in (None, 1):
+            raise ValueError("FAR1Bosq tiene un solo rezago.")
+        return self.v_.T @ self.A_ @ self.v_
+
     def error_reconstruccion(self, X) -> float:
         """Error L2 relativo de reconstruir X con p componentes."""
-        X = _curvas(X, self.tau.size)
+        X = curvas(X, self.tau.size)
         R = X - self.reconstruir(self.proyectar(X))
         num = np.sum(R**2 * self.w, axis=1).sum()
         den = np.sum((X - self.mu_) ** 2 * self.w, axis=1).sum()

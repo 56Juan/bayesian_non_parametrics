@@ -60,7 +60,7 @@ def test_tramo_por_fechas():
 
 
 def test_fabrica_de_otro_modelo():
-    from model_times_series_fd.models.far_variantes import FactoresPredictivos
+    from model_times_series_fd.models.far.far_ko import FactoresPredictivos
     X = serie()
     por_h, diag = pronostico_rodante(X, TAU, 90, (1, 2), origenes=range(100, 120),
                                      fabrica=lambda: FactoresPredictivos(TAU, k=2))
@@ -100,7 +100,7 @@ def test_curva_retorno_es_la_diferencia_de_la_acumulada():
 
 
 def test_far1bosq_en_el_esquema_rodante():
-    from model_times_series_fd.models.far_clasico import FAR1Bosq
+    from model_times_series_fd.models.far.far_bosq import FAR1Bosq
     X = serie()
     por_h, diag = pronostico_rodante(X, TAU, 90, (1, 2), origenes=range(100, 110),
                                      fabrica=lambda: FAR1Bosq(TAU, 2))

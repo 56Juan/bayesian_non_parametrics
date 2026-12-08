@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from model_times_series_fd.models.far_clasico import FAR1Bosq, FARp
+from model_times_series_fd.models.far.far_bosq import FAR1Bosq, FARp
 from model_times_series_fd.pipelines.pronostico import alinear, pronostico_modelo, referencias
 
 TAU = np.linspace(0, 1, 24)

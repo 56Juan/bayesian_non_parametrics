@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from model_times_series_fd.fit.metricas import evaluar, mpiw, rmse_f
-from model_times_series_fd.models.far_clasico import FAR1Bosq, FARp, seleccionar_far_p
+from model_times_series_fd.models.far.far_bosq import FAR1Bosq, FARp, seleccionar_far_p
 from model_times_series_fd.utils.quadrature import Dominio, como_dominio, pesos_normalizados
 
 TAU = np.linspace(0, 1, 101)

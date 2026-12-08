@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 
 from ..fit.metricas import evaluar, evaluar_ventanas
-from ..models.far_clasico import FARp, seleccionar_far_p
+from ..models.far.far_bosq import FARp, seleccionar_far_p
 from .pronostico import pronostico_modelo, referencias
 
 __all__ = ["ajustar_far", "evaluar_corrida"]

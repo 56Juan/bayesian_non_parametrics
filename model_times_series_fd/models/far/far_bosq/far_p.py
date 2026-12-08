@@ -9,6 +9,13 @@ componentes d tiene tres modos (`criterio`), siempre sobre el entrenamiento:
   "prediccion" d que minimiza el RMSE_F de pronostico en validacion hacia adelante
                (candidatos 1..max_componentes, 10 por defecto).
 Las curvas son filas de (T, G).
+
+Residuos e intervalos vienen del contrato `comun.ModeloFAR`.
+
+Forma comun (ver `far1`): con el estado apilado S_t = [X_{t+1-i} - mu]_{i en rezagos},
+Psi = sum a_j (x) b_j con un par por (rezago, componente): b = v_j / sqrt(lambda_j) en el
+bloque del rezago y a = sum_l A_i[l, j] sqrt(lambda_j) v_l. `pesos_` es (d * nrez, G * nrez),
+con los bloques en el orden de `rezagos_`; `cargas_` es (d * nrez, G).
 """
 
 from __future__ import annotations
@@ -17,27 +24,16 @@ import itertools
 
 import numpy as np
 
-from ...utils.quadrature import como_dominio
-from .far1 import _curvas
-from .seleccion import (bloques_de_validacion, componentes_por_varianza, resolver_modo,
-                        validar_por_prediccion)
+from ....utils.quadrature import como_dominio
+from ..comun import ModeloFAR, bloques_de_validacion, curvas, validar_por_prediccion
+from .seleccion import componentes_por_varianza, resolver_modo
 
 __all__ = ["FARp", "seleccionar_far_p"]
 
 _D_MAX_PREDICCION = 10
 
 
-def _lista_rezagos(rezagos) -> list[int]:
-    if isinstance(rezagos, (int, np.integer)):
-        L = list(range(1, int(rezagos) + 1))
-    else:
-        L = sorted({int(i) for i in rezagos})
-    if not L or L[0] < 1:
-        raise ValueError("rezagos debe ser un entero >= 1 o una lista de enteros >= 1.")
-    return L
-
-
-class FARp:
+class FARp(ModeloFAR):
     def __init__(self, tau, rezagos=1, componentes: int | None = None,
                  varianza: float = 0.95, max_componentes: int | None = None,
                  pesos_tau=None, *, criterio: str | None = None, frac_val: float = 0.2,
@@ -47,12 +43,7 @@ class FARp:
             raise ValueError("varianza debe estar en (0, 1].")
         if max_componentes is not None and max_componentes < 1:
             raise ValueError("max_componentes debe ser >= 1.")
-        self.dominio = como_dominio(tau, pesos_tau)
-        self.tau, self.w = self.dominio.tau, self.dominio.w
-        if np.any(self.w <= 0):
-            raise ValueError("Los pesos de cuadratura deben ser positivos.")
-        self.rezagos_ = _lista_rezagos(rezagos)
-        self.m = max(self.rezagos_)
+        super().__init__(tau, pesos_tau, rezagos)
         self.componentes = componentes
         self.varianza = varianza
         self.max_componentes = max_componentes
@@ -63,7 +54,7 @@ class FARp:
     # ---------- ajuste ----------
     def ajustar(self, X) -> "FARp":
         G = self.tau.size
-        X = _curvas(X, G)
+        X = curvas(X, G)
         T, L, m = X.shape[0], self.rezagos_, self.m
         if T <= m + 2:
             raise ValueError(f"Muy pocas curvas (T={T}) para rezago maximo {m}.")
@@ -82,11 +73,18 @@ class FARp:
         Vt = Vt * signo[:, None]
         self.d_ = d
         self.var_total_ = float(np.sum(s**2) / T)
-        self.lam_ = s[:d] ** 2 / T
+        self.criterio_ = s**2 / T                        # todos los lambda_j
+        self.lam_ = self.criterio_[:d]
         self.v_ = Vt / raiz_w
         self.scores_ = Z @ Vt.T
         self.B_ = self._regresion(1)
         self.A_ = {i: self.B_[a * d:(a + 1) * d].T for a, i in enumerate(L)}
+        raiz_l = np.sqrt(self.lam_)
+        self.pesos_ = np.zeros((d * len(L), G * len(L)))
+        self.cargas_ = np.empty((d * len(L), G))
+        for a, i in enumerate(L):
+            self.pesos_[a * d:(a + 1) * d, a * G:(a + 1) * G] = self.v_ / raiz_l[:, None]
+            self.cargas_[a * d:(a + 1) * d] = (self.A_[i] * raiz_l).T @ self.v_
         return self
 
     def _elegir_d(self, X, s) -> int:
@@ -122,18 +120,11 @@ class FARp:
 
     # ---------- coordenadas ----------
     def proyectar(self, X) -> np.ndarray:
-        X = _curvas(X, self.tau.size)
+        X = curvas(X, self.tau.size)
         return ((X - self.mu_) * self.w) @ self.v_.T
 
     def reconstruir(self, xi) -> np.ndarray:
         return self.mu_ + np.atleast_2d(xi) @ self.v_
-
-    def _estado(self, xi) -> np.ndarray:
-        """(n_orig, m, d): S[k, j] = score del origen k menos j; origenes desde m-1."""
-        n, m = xi.shape[0], self.m
-        if n < m:
-            raise ValueError(f"Se necesitan al menos {m} curvas de historia; recibidas {n}.")
-        return np.stack([xi[m - 1 - j:n - j] for j in range(m)], axis=1)
 
     # ---------- pronostico ----------
     def predecir(self, X, h: int = 1, modo: str = "iterado") -> np.ndarray:
@@ -160,33 +151,6 @@ class FARp:
             raise ValueError("modo debe ser 'iterado' o 'directo'.")
         return self.reconstruir(xi_h)
 
-    def residuos(self, X, h: int = 1, modo: str = "iterado") -> np.ndarray:
-        """X_{origen+h} - pronostico, sobre una secuencia contigua X."""
-        X = _curvas(X, self.tau.size)
-        n_obs = X.shape[0] - self.m + 1 - h
-        if n_obs < 1:
-            raise ValueError("Secuencia demasiado corta para este h y estos rezagos.")
-        return X[self.m - 1 + h:] - self.predecir(X, h, modo)[:n_obs]
-
-    def intervalos(self, X, h: int = 1, modo: str = "iterado", nivel: float = 0.95,
-                   tipo: str = "puntual", residuos=None):
-        """(pred, li, ls) con cuantiles de los residuos de entrenamiento (ver FAR1Bosq)."""
-        if not 0 < nivel < 1:
-            raise ValueError("nivel debe estar en (0, 1).")
-        E = self.residuos(self.X_ent_, h, modo) if residuos is None else _curvas(residuos, self.tau.size)
-        pred = self.predecir(X, h, modo)
-        a = 1.0 - nivel
-        if tipo == "puntual":
-            lo, hi = np.quantile(E, [a / 2, 1 - a / 2], axis=0)
-        elif tipo == "simultaneo":
-            mu_e = E.mean(axis=0)
-            s = np.maximum(E.std(axis=0, ddof=1), 1e-12)
-            c = np.quantile(np.max(np.abs(E - mu_e) / s, axis=1), nivel)
-            lo, hi = mu_e - c * s, mu_e + c * s
-        else:
-            raise ValueError("tipo debe ser 'puntual' o 'simultaneo'.")
-        return pred, pred + lo, pred + hi
-
     # ---------- diagnostico ----------
     def radio_espectral(self) -> float:
         """Radio espectral de la matriz companera (d*m x d*m); debe ser < 1."""
@@ -200,8 +164,21 @@ class FARp:
     def varianza_explicada(self) -> float:
         return float(self.lam_.sum() / self.var_total_)
 
+    def proporcion_explicada(self) -> float:
+        """sum_{j<=d} lambda_j / sum_j lambda_j (igual a `varianza_explicada`)."""
+        return float(self.criterio_[:self.d_].sum() / self.criterio_.sum())
+
+    def nucleo(self, rezago: int | None = None) -> np.ndarray:
+        """psi_i(tau, s) en la grilla (G, G) del rezago i (por defecto, el primero de `rezagos_`)."""
+        if self.A_ is None:
+            raise RuntimeError("Ajustar el modelo antes de pedir el nucleo.")
+        i = self.rezagos_[0] if rezago is None else int(rezago)
+        if i not in self.A_:
+            raise ValueError(f"rezago {i} no esta en {self.rezagos_}.")
+        return self.v_.T @ self.A_[i] @ self.v_
+
     def error_reconstruccion(self, X) -> float:
-        X = _curvas(X, self.tau.size)
+        X = curvas(X, self.tau.size)
         R = X - self.reconstruir(self.proyectar(X))
         return float(np.sqrt(np.sum(R**2 * self.w) / np.sum((X - self.mu_) ** 2 * self.w)))
 

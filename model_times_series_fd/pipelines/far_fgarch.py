@@ -22,7 +22,7 @@ import numpy as np
 import pandas as pd
 
 from ..fit.metricas import evaluar
-from ..models.far_clasico import FAR1Bosq
+from ..models.far.far_bosq import FAR1Bosq
 from ..models.garch_funcional import EWMAFuncional, FGARCH11, VarianzaConstante, ljung_box, qlike_f
 from .fgarch import elegir_M, n_entrenamiento
 
