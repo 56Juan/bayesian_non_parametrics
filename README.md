@@ -18,10 +18,12 @@ mira el futuro.
 | Media | FAR por correlación canónica funcional | `FARCanonico` | Leurgans, Moyeed y Silverman (1993) |
 | Varianza | FGARCH(1,1) funcional, con exógena opcional | `FGARCH11` | Aue, Horváth y Pellatt (2017) |
 | Varianza | Referencias: homocedástica, EWMA y gemela escalar | `VarianzaConstante`, `EWMAFuncional`, `FGARCH11.forma_escalar` | — |
+| Referencias de media | Media, persistencia, semanal y gemelas escalares (nivel, último valor, AR por punto) | `Media`, `Ingenuo`, `T1Nivel`, `T2UltimoValor`, `T3PorPunto` | — |
 
 Los modelos de media y de varianza se encadenan en un pipeline FAR + FGARCH, y todo se evalúa con las
-mismas 10 métricas funcionales sobre la misma partición. Los datos de trabajo son las velas de
-5 minutos de BTCUSDT (Binance), usadas sólo como datos de curvas.
+mismas 10 métricas funcionales sobre la misma partición. Hay tres conjuntos de curvas diarias, usados
+sólo como datos de curvas: las velas de 5 minutos de BTCUSDT (Binance), el PM2.5 horario de Beijing y
+la carga eléctrica de Portugal ([datos y curvas](#datos-y-curvas)).
 
 Contenido: [instalación](#instalación) · [convenciones](#convenciones) ·
 [mapa del paquete](#mapa-del-paquete) · [modelos para la media](#modelos-para-la-media) ·
@@ -37,16 +39,21 @@ Contenido: [instalación](#instalación) · [convenciones](#convenciones) ·
 
 ```bash
 pip install -e .                      # numpy, scipy, pandas, matplotlib
-pip install -e ".[notebooks,tests]"   # opcional: ipykernel, nbformat, pytest
+pip install -e ".[notebooks,tests]"   # opcional: ipykernel, nbformat, nbclient, pytest
 python -m pytest tests -q
 ```
 
-Requiere Python 3.10 o superior (probado con 3.14; versiones en `requirements.txt`). Cada rama de la
+Requiere Python 3.12 o superior, porque numpy 2.5 y scipy 1.18 lo exigen (probado con 3.14;
+versiones en `requirements.txt`). `nbclient` trae `jupyter execute`, para correr un notebook sin
+abrirlo; en Windows, con `PYTHONUTF8=1` para no dañar las tildes. Cada rama de la
 tesis vive en su propia carpeta: si un notebook importa código viejo, el `pip install -e .` apunta a
 otra carpeta y hay que reinstalar desde la raíz de esta.
 
-La serie de BTCUSDT no se versiona (`data/raw/*/` está en `.gitignore`); `datos.RUTA_BTC` la espera en
-`data/raw/cripto_binance/BTCUSDT_5m_20200101_20260831.csv`.
+Los datos no se versionan (`data/raw/*/` está en `.gitignore`). `datos.RUTA_BTC` espera
+`data/raw/cripto_binance/BTCUSDT_5m_20200101_20260831.csv`; `RUTA_BEIJING`, los 12 archivos
+`PRSA_Data_*.csv` de `data/raw/beijing_prsa/` (UCI 501); y `RUTA_ELECTRICIDAD`,
+`data/raw/uci_electricity/LD2011_2014.txt` (UCI 321). La primera lectura de electricidad guarda la serie
+agregada en `data/processed/electricidad_activos_15min.npz` (1 MB).
 
 ---
 
@@ -81,13 +88,14 @@ model_times_series_fd/
 │   │   ├── far_bosq/      FAR1Bosq, FARp, seleccionar_p, seleccionar_far_p, seleccion (modos de truncamiento)
 │   │   ├── far_ko/        FactoresPredictivos, seleccionar_factores
 │   │   └── far_cca/       FARCanonico, seleccionar_canonico, penalizacion_curvatura
+│   ├── gemelas/           Media, Ingenuo, T1Nivel, T2UltimoValor, T3PorPunto, seleccionar_gemelas
 │   └── garch_funcional/   FGARCH11, VarianzaConstante, EWMAFuncional, qlike_f, ljung_box
-├── bases/                 BaseBSpline, BaseFourier, Suavizador, elegir_K   (fpca, splinets, wavelets: vacías)
-├── fit/metricas.py        las 10 métricas, evaluar, evaluar_ventanas
+├── bases/                 BaseBSpline, BaseFourier, BaseFPCA, Suavizador, elegir_K   (splinets, wavelets: vacías)
+├── fit/                   metricas (las 10 métricas, evaluar, evaluar_ventanas), pruebas (diebold_mariano, ljung_box)
 ├── utils/quadrature.py    pesos_trapezoidales, pesos_normalizados, Dominio, como_dominio
-├── datos/binance.py       leer_velas, curvas_por_unidad, curvas_diarias
-├── pipelines/             corrida, rodante, experimento, pronostico, fgarch, far_fgarch
-└── graphics/              far (experimento rodante), fgarch (FAR + FGARCH)
+├── datos/                 binance, beijing, electricidad; conjuntos (cargar_conjunto, revisar_curvas, atipicos)
+├── pipelines/             etapas (notebooks por método), corrida, rodante, experimento, pronostico, fgarch, far_fgarch
+└── graphics/              etapas (notebooks por método), far (experimento rodante), fgarch (FAR + FGARCH)
 ```
 
 Los ejemplos de abajo se pueden correr en orden; todos parten de este bloque:
@@ -244,7 +252,10 @@ FAR1Bosq(tau, criterio="prediccion", max_componentes=10,
 Funciones sueltas: en `far_bosq`, `componentes_por_varianza(s, varianza, max_componentes)` y
 `seleccionar_p(X, tau, p_max, ...)` (el modo predicción sin reajustar); en `comun`,
 `validar_por_prediccion(X, tau, construir, candidatos, h, modo, frac_val, pliegues)`, que sirve para
-cualquier modelo que cumpla el contrato.
+cualquier modelo que cumpla el contrato. Gana el primer candidato, en el orden dado, cuyo error no
+pasa del mínimo por $1+10^{-9}$ (`rtol`): con los candidatos de menor a mayor, un empate numérico
+(un $d$ o un $k$ por encima del rango de las curvas, que sólo difieren por redondeo) se queda con el
+más chico.
 
 ### FAR(p) sobre los scores
 
@@ -314,6 +325,12 @@ Los momentos son los mismos en los tres, en las coordenadas $z_t=(X_t-\hat\mu)\s
 $\hat C_0=Z^\top Z/T$ y $\hat D=Z_{t+1}^\top Z_t/(T-1)$. Con rezagos, $\hat C_0$ es la covarianza
 del estado apilado $[z_t,z_{t-1},\dots]$. Con $k$ completo y $\alpha,\lambda\to0$, los tres dan el
 Yule–Walker sin truncar, $\hat D\,\hat C_0^{-1}$.
+
+En KO y la CCA, $k$ se recorta al rango numérico de $\hat D$ (valores singulares sobre $10^{-10}$
+del mayor), y `d_` es el $k$ efectivo. Con curvas representadas en una base de $K$ funciones ese
+rango es a lo más $K$, y más allá $\sigma_j=r_j=0$. En KO las direcciones de más no aportan nada. En
+la CCA, en cambio, los $b_j$ serían direcciones arbitrarias del núcleo de $\hat D$ que, en la
+regresión conjunta, inflan el radio espectral: en BTC, con $K=4$ y $k=24$, llegaba a 85.
 
 ### Factores predictivos de Kargin y Onatski
 
@@ -699,10 +716,46 @@ evaluar_ventanas(X[n_ent:], pred, tau, w=30, li=li, ls=ls, nivel=0.95)
 - **Misma partición y misma grilla** para todos los modelos, y contra las referencias simples (media
   de entrenamiento, curva cero, persistencia) y la gemela escalar cuando existe.
 
+### Gemelas escalares
+
+`models/gemelas` tiene modelos sin estructura funcional con el mismo contrato `ModeloFAR`, así que
+comparten con el FAR la alineación de los pronósticos y las bandas (cuantiles de los residuos de
+entrenamiento). Ninguno distingue modo (`modos = ("iterado",)`).
+
+| Clase | Pronóstico de $X_{t+h}$ |
+|---|---|
+| `Media` | la curva media de entrenamiento |
+| `Ingenuo(estacion=1)` / `Ingenuo(estacion=7)` | persistencia $X_t$ / semanal $X_{t+h-7\lceil h/7\rceil}$ |
+| `T1Nivel` | AR sobre el nivel $y_t=\int X_t$, con la forma de la media: $\hat\mu+(\hat y_{t+h}-\bar y)$, iterado |
+| `T2UltimoValor` | MCO por $\tau$ sobre el último valor del día $X_t(\tau_G)$ y sus rezagos, directo por $h$ |
+| `T3PorPunto` | un AR escalar independiente por $\tau$, iterado |
+
+`seleccionar_gemelas(X_ent, tau)` ajusta las seis (media, persistencia, semanal, T1, T2, T3) y elige
+los rezagos de T1–T3 por validación hacia adelante dentro de `X_ent`, entre los candidatos de
+`gemelas.CANDIDATOS`.
+
+### Pruebas
+
+`fit/pruebas.py` tiene `diebold_mariano(perdida_a, perdida_b, h)`: la prueba de Diebold y Mariano
+(1995) sobre $d_t=L^a_t-L^b_t$, con la corrección de Harvey, Leybourne y Newbold (1997) (varianza de
+largo plazo con $h-1$ rezagos y núcleo uniforme, estadístico escalado y $t$ con $n-1$ grados de
+libertad). Un estadístico negativo favorece a `a`. También tiene `ljung_box(x, rezagos)`.
+`etapas.pruebas_dm` aplica la primera a las pérdidas $\lVert e_t\rVert^2$ de cada modelo contra cada
+rival, y `etapas.ljung_box_residuos` aplica la segunda al nivel $\int e_t$ y a la norma de los residuos.
+`etapas.resumen_principal` junta, por horizonte y modo, el error del modelo principal, la mejor gemela
+en la prueba (un rival conservador, porque se elige mirando la prueba) y Diebold–Mariano contra ella.
+
+Para medir cuánto depende un resultado de unos pocos días, `etapas.sin_atipicos(unidades, i_ini, dias,
+desfases)` arma una máscara de la prueba sin los días atípicos ni los $d+k$, $k$ en `desfases`, cuyo
+pronóstico parte de un estado con un día atípico. `etapas.subconjunto(ev, mascara, tau)` recalcula la
+evaluación sólo en esos días. Es un análisis ex post: los días salen de `datos.atipicos` sobre la serie
+completa y no se usan para ajustar ni para elegir nada.
+
 ### Pipelines de evaluación
 
 | Pipeline | Qué hace |
 |---|---|
+| `etapas` | las etapas de los notebooks por método: `comparar_bases` (error de reconstrucción contra $K$), `representar` ($K$ por GCV o varianza con el entrenamiento), `estacionalidad_semanal`, `evaluar_modelos` (todos los modelos ya ajustados, por $h$, modo y banda, con ventanas móviles y pérdidas diarias), `unir_evaluaciones`, `resumen_por_horizonte`, `pruebas_dm`, `resumen_principal`, `sin_atipicos` y `subconjunto` (sensibilidad sin días atípicos), `ljung_box_residuos`, `guardar_configuracion` |
 | `corrida.ajustar_far`, `corrida.evaluar_corrida` | un ajuste con todo el entrenamiento: `FARp` con rezagos y proporción de varianza elegidos en validación; evalúa el FAR iterado y directo, con banda puntual y simultánea, contra media, cero y persistencia |
 | `rodante.pronostico_rodante`, `rodante.tabla_rodante` | en cada origen reajusta con las últimas `ventana` curvas y pronostica $t+1,\dots,t+H$; `fabrica` acepta cualquier modelo con la interfaz del FAR |
 | `experimento.Configuracion`, `ejecutar`, `resumen` | experimento rodante configurable: fechas, ventana, `metodo` (`"bosq"` o `"ko"`), curva, suavizado opcional y `criterio` / `varianza` del FAR. Los hiperparámetros se eligen en la primera ventana y quedan fijos |
@@ -723,6 +776,24 @@ resumen(res_rod)
 ---
 
 ## Datos y curvas
+
+**Tres conjuntos.** `datos.cargar_conjunto(nombre, corte=None, **opciones)` devuelve un `Conjunto`
+con las curvas `X` $(T, G)$, los días `unidades`, la grilla `tau`, los días `incompleto` y `corte`,
+el primer día de prueba; `i_ini` es el número de días de entrenamiento y `revisar()` resume huecos de
+calendario, duplicados, valores no finitos y días incompletos. `atipicos(X, unidades, tau)` marca los
+días cuyo nivel se aleja del de su mismo día de la semana (±4 semanas) más de 4 desviaciones robustas.
+
+| `nombre` | Curva por defecto | $G$ | Días | Entrenamiento / prueba |
+|---|---|---|---|---|
+| `"btc"` | BTCUSDT `log_vol` a 1 h, día UTC; los intervalos sin velas (piso de `log_vol`) se interpolan en $\tau$ | 24 | 2435 | 1827 / 608, corte 2025-01-01 |
+| `"beijing"` | log PM2.5 horario, promedio de las 12 estaciones | 24 | 1461 | 1096 / 365, corte 2016-03-01 |
+| `"electricidad"` | log MW de los 159 clientes activos en 2012–2014 | 24 | 1096 | 731 / 365, corte 2014-01-01 |
+
+En electricidad (`datos/electricidad.py`) el sello del archivo marca el fin de cada cuarto de hora; se
+suman los clientes con datos antes de 2012 y hasta el 2014-12-31, y se corrige el cambio de hora, que
+el archivo trae sin ajustar: en marzo, cuatro cuartos casi en cero se interpolan; en octubre, cuatro
+cuartos con dos horas sumadas se dividen por dos. Las opciones de `CONJUNTOS` (curva, frecuencia,
+corte, ...) se reemplazan con `**opciones`.
 
 `datos.leer_velas()` lee las velas de 5 minutos (índice UTC) y las lleva a un calendario completo: los
 huecos se rellenan con el último precio (causal), la actividad queda en cero y se marcan en `hueco`.
@@ -747,6 +818,10 @@ cuadrados en la métrica $L^2(w)$, $c=\arg\min\lVert x-\Phi c\rVert_w^2$. Hay do
 inicial deja error de borde). `elegir_K(X_ent, fabrica, candidatos)` elige $K$ por GCV promedio,
 $\lVert x-Hx\rVert_w^2/(1-K/G)^2$, sobre las curvas de entrenamiento. Como cada día se suaviza sólo
 con sus propios puntos, no hay look-ahead entre días; lo único que se elige con datos es $K$.
+`BaseFPCA(tau, K).ajustar(X_ent)` usa como base las $K$ primeras autofunciones de la covarianza de
+entrenamiento ($x\approx\hat\mu+\sum_{k\le K}\langle x-\hat\mu,v_k\rangle v_k$): comprime al máximo, pero
+sus funciones son globales y dependen de los datos, y no tiene GCV ($K$ por varianza explicada).
+`etapas.comparar_bases` compara las tres bases según $K$ y `etapas.representar` aplica la elegida.
 
 ```python
 from model_times_series_fd.bases.bsplines import BaseBSpline
@@ -771,6 +846,12 @@ evaluar(X[n_ent:], far_w.predecir(X[n_ent - 1:-1]), dom)
 
 ## Gráficos, notebooks y reportes
 
+- `graphics.etapas` sirve a los notebooks por método: `curvas_y_nivel`, `error_por_K`, `nucleo`
+  (mapa de $\psi(\tau,s)$) y, con el dict de `evaluar_modelos`, `metricas_por_horizonte`,
+  `pronostico_en_secuencia`, `metrica_en_ventanas`, `perdida_acumulada` y `error_por_tau`. Con
+  `ponderar=True`, `nucleo` dibuja $\psi(\tau,s)\,w(s)/\bar w$, el peso de $X(s)$ en el pronóstico.
+  En KO y la CCA ese peso es suave, y $\psi$ sale doble en las columnas de los bordes de $s$, donde
+  el peso trapezoidal es la mitad.
 - `graphics.far` recibe el dict de `experimento.ejecutar`: `linea_de_tiempo`, `dia_pronosticado`,
   `pronostico_en_secuencia`, `error_relativo_diario`, `diagnostico_reajustes`,
   `cobertura_por_ventana` y `resumen_visual`.
@@ -793,6 +874,19 @@ plt.show()
 | `notebooks/01_FAR/01_FAR1_Bosq_BTC.ipynb` | FAR(1) de Bosq en experimento rodante sobre BTC; resultados en `reports/01_FAR1_Bosq_BTC/` |
 | `notebooks/01_FAR/02_FAR1_KO_BTC.ipynb` | lo mismo con factores predictivos |
 | `notebooks/02_FGARCH/03_FAR_FGARCH_BTC.ipynb` | FAR + FGARCH sobre los retornos de 5 min, entrenamiento antes de `CORTE` |
+| `notebooks/03_FAR_por_metodo/05_FAR_Bosq.ipynb` | Bosq (`FAR1Bosq` por predicción y por varianza, `FARp` con rezagos {1, 7}) en los tres conjuntos |
+| `notebooks/03_FAR_por_metodo/06_FAR_KO.ipynb` | factores predictivos de Kargin y Onatski, rezagos {1} y {1, 7}, en los tres conjuntos |
+| `notebooks/03_FAR_por_metodo/07_FAR_CCA.ipynb` | CCA funcional, rezagos {1} y {1, 7}, en los tres conjuntos |
+
+Los notebooks por método comparten estructura: **0** imports; **1** parámetros en una sola celda,
+guardados en `artefact/reales/<NN>_<nombre>/config.json`; **2** datos y partición (`cargar_conjunto`,
+revisión de huecos y atípicos); **3** base y representación, sólo con el entrenamiento
+(`comparar_bases`, `representar`); **4** entrenamiento: hiperparámetros del método por validación hacia
+adelante, con y sin la media del día de la semana, gemelas y diagnóstico (núcleo, radio espectral,
+Ljung–Box de los residuos); **5** evaluación en la prueba contra referencias y gemelas (métricas por
+horizonte, modo y banda, ventanas móviles, Diebold–Mariano, resumen contra la mejor gemela y su
+sensibilidad sin días atípicos). La variante principal de cada conjunto es la de menor error de
+validación, sin mirar la prueba.
 
 Los notebooks sólo orquestan; el cálculo vive en el paquete. Los resultados van a
 `reports/<NN>_<nombre>/`, una carpeta plana por notebook con su mismo nombre.
@@ -815,7 +909,10 @@ Los tests (`python -m pytest tests -q`) comprueban, entre otras cosas:
   coinciden con $\hat D\,\hat C_0^{-1}$. KO cumple la fórmula del paper y la CCA su problema
   generalizado; `"rrr_ridge"` reproduce bit a bit el estimador anterior; el núcleo reproduce el
   pronóstico, también por rezago; y nada de lo ajustado con las primeras $n_0$ curvas (ni los
-  pronósticos y bandas desde esos orígenes) depende de las curvas posteriores.
+  pronósticos y bandas desde esos orígenes) depende de las curvas posteriores. Con curvas de rango 3,
+  KO y la CCA con $k=10$ dan bit a bit el modelo de $k=3$, con el radio espectral verdadero (antes del
+  recorte, la CCA daba 1,54 en vez de 0,95). La validación hacia adelante desempata por el primer
+  candidato y salta los errores no finitos.
 - **Un paquete por método** (`test_far_contrato.py`). Importar `far_bosq`, `far_ko` o `far_cca`
   carga sólo ese paquete y `comun`; un modelo que define `ajustar` y `predecir` obtiene `residuos` e
   `intervalos` del contrato, y uno sin `predecir` no se puede instanciar. Al separar los paquetes,
@@ -831,6 +928,16 @@ Los tests (`python -m pytest tests -q`) comprueban, entre otras cosas:
   ajuste estacionario de uno explosivo.
 - **Pipelines.** Cambiar la prueba no mueve ningún parámetro (sin look-ahead); funcionan con cada
   base, con los dos modos del FAR, con QML y con cortes con o sin zona horaria.
+- **Etapas, gemelas y conjuntos** (`test_etapas.py`, `test_conjuntos.py`). La FPCA reconstruye
+  exacto con rango completo y sus autofunciones son ortonormales; `representar` elige el mismo $K$ y
+  deja igual el entrenamiento aunque cambie la prueba; T3 recupera un AR por punto y T1 el nivel; las
+  pérdidas, la estacionalidad semanal y la alineación de `evaluar_modelos` cuadran con el cálculo a
+  mano; Diebold–Mariano con $h=1$ es la fórmula HLN y separa dos pronósticos con distinta pérdida;
+  Ljung–Box distingue ruido de un AR. `resumen_principal` toma la mejor gemela de la prueba y su
+  Diebold–Mariano; `sin_atipicos` saca también los días que parten de un atípico del entrenamiento, y
+  `subconjunto` con todos los días reproduce la tabla original. Con los datos: 159 clientes y seis cambios de hora en
+  electricidad (las curvas coinciden con las de los experimentos exploratorios), y las particiones y
+  tamaños de los tres conjuntos.
 
 **Tabla 4.1 del paper.** Mismo proceso generador que la sec. 4 del paper ($\delta=0.01$,
 $\alpha=\beta=12\,t(1-t)\,s(1-s)$, innovaciones con $\mathrm{Cov}(\varepsilon(t),\varepsilon(s))=2^{-200\lvert t-s\rvert}$
@@ -922,10 +1029,15 @@ Banda puntual al 95 %.
   doi:10.1080/01621459.2014.909317
 - Bosq, D. (2000). *Linear Processes in Function Spaces: Theory and Applications*. Lecture Notes in
   Statistics 149. Springer. doi:10.1007/978-1-4612-1154-9
+- Diebold, F. X. y Mariano, R. S. (1995). Comparing predictive accuracy. *Journal of Business &
+  Economic Statistics*, 13(3), 253–263. doi:10.1080/07350015.1995.10524599
+- Harvey, D., Leybourne, S. y Newbold, P. (1997). Testing the equality of prediction mean squared
+  errors. *International Journal of Forecasting*, 13(2), 281–291. doi:10.1016/S0169-2070(96)00719-4
 - Kargin, V. y Onatski, A. (2008). Curve forecasting by functional autoregression. *Journal of
   Multivariate Analysis*, 99(10), 2508–2526. doi:10.1016/j.jmva.2008.03.001
 - Leurgans, S. E., Moyeed, R. A. y Silverman, B. W. (1993). Canonical correlation analysis when the
   data are curves. *Journal of the Royal Statistical Society, Series B*, 55(3), 725–740.
   doi:10.1111/j.2517-6161.1993.tb01936.x
 
-Todas las entradas están en `ref.bib` (las dos últimas, verificadas en Crossref).
+Todas las entradas están en `ref.bib` (Kargin y Onatski, Leurgans et al., Diebold y Mariano y Harvey
+et al., verificadas en Crossref).

@@ -1,6 +1,8 @@
 from .grilla import FARGrilla, fijar_signo, raiz_inversa
 from .interfaz import ModeloFAR, curvas, lista_rezagos
-from .validacion import bloques_de_validacion, validar_por_prediccion
+from .seleccion import CRITERIOS, Seleccion
+from .validacion import bloques_de_validacion, seleccionar_por_validacion, validar_por_prediccion
 
-__all__ = ["ModeloFAR", "curvas", "lista_rezagos", "bloques_de_validacion",
-           "validar_por_prediccion", "FARGrilla", "raiz_inversa", "fijar_signo"]
+__all__ = ["ModeloFAR", "curvas", "lista_rezagos", "Seleccion", "CRITERIOS",
+           "bloques_de_validacion", "validar_por_prediccion", "seleccionar_por_validacion",
+           "FARGrilla", "raiz_inversa", "fijar_signo"]

@@ -2,7 +2,8 @@ import numpy as np
 import pytest
 
 from model_times_series_fd.fit.metricas import evaluar, mpiw, rmse_f
-from model_times_series_fd.models.far.far_bosq import FAR1Bosq, FARp, seleccionar_far_p
+from model_times_series_fd.models.far.far_bosq import FARBosq, ajustar_bosq
+from model_times_series_fd.models.far.far_ko import FactoresPredictivos
 from model_times_series_fd.utils.quadrature import Dominio, como_dominio, pesos_normalizados
 
 TAU = np.linspace(0, 1, 101)
@@ -42,13 +43,13 @@ def test_no_se_acepta_ponderacion_doble():
     with pytest.raises(ValueError):
         rmse_f(np.zeros((2, 101)), np.zeros((2, 101)), d, V)
     with pytest.raises(ValueError):
-        FAR1Bosq(d, 2, pesos_tau=V)
+        FactoresPredictivos(d, 2, pesos_tau=V)
 
 
 def test_modelos_exponen_y_usan_el_mismo_dominio():
     X = curvas()
     d = Dominio(TAU, V)
-    for m in (FAR1Bosq(d, 2).ajustar(X), FARp(d, 1, componentes=2).ajustar(X)):
+    for m in (FARBosq(d, 1, 2).ajustar(X), FARBosq(d, [1, 2], 2).ajustar(X)):
         assert m.dominio is d and np.array_equal(m.w, d.w)
         pred = m.predecir(X[:-1])
         n = pred.shape[0]
@@ -57,16 +58,16 @@ def test_modelos_exponen_y_usan_el_mismo_dominio():
 
 def test_ponderar_cambia_el_ajuste():
     X = curvas()
-    a = FAR1Bosq(TAU, 1).ajustar(X)
-    b = FAR1Bosq(Dominio(TAU, V), 1).ajustar(X)
-    assert not np.allclose(np.abs(a.v_), np.abs(b.v_), atol=1e-3)
+    a = FARBosq(TAU, 1, 1).ajustar(X)
+    b = FARBosq(Dominio(TAU, V), 1, 1).ajustar(X)
+    assert not np.allclose(np.abs(a.autofunciones_), np.abs(b.autofunciones_), atol=1e-3)
 
 
 def test_selectores_aceptan_dominio():
     X = curvas()
     d = Dominio(TAU, V)
-    elegido, _ = seleccionar_far_p(X, d, p_max=2, varianzas=(0.95,))
-    assert elegido["rezagos"] in (1, 2)
+    m = ajustar_bosq(X, d, [1, 2], "prediccion", max_componentes=2)
+    assert m.d_ in (1, 2) and m.dominio is d
 
 
 def test_ponderaciones_invalidas():

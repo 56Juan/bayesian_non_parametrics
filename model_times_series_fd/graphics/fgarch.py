@@ -20,11 +20,12 @@ def autofunciones_far(res, ax=None):
     far, tau = res["far"], res["tau"]
     ax = ax or plt.subplots(figsize=(8, 3.5))[1]
     ax.plot(tau, far.mu_, c="k", lw=1.2, label="media μ")
-    for j in range(far.v_.shape[0]):
-        ax.plot(tau, far.v_[j] * np.sqrt(far.lam_[j]), lw=1, label=f"√λ{j + 1} v{j + 1}")
+    for j in range(far.d_):
+        ax.plot(tau, far.autofunciones_[j] * np.sqrt(far.autovalores_[j]), lw=1,
+                label=f"√λ{j + 1} v{j + 1}")
     ax.axhline(0, c="gray", lw=0.5)
-    ax.set_title(f"FAR: media y autofunciones (p = {far.p}, "
-                 f"{100 * far.varianza_explicada():.1f} % de varianza)")
+    ax.set_title(f"FAR: media y autofunciones (p = {far.d_}, "
+                 f"{100 * far.proporcion_explicada():.1f} % de varianza)")
     ax.set_xlabel("τ")
     ax.legend(fontsize=7, ncol=2)
     return ax

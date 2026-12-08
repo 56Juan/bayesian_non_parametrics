@@ -28,9 +28,12 @@ from ..models.garch_funcional import (EWMAFuncional, FGARCH11, VarianzaConstante
                                       componentes_por_varianza_cuadrados, ljung_box, qlike_f)
 from ..utils.quadrature import como_dominio
 
-__all__ = ["CRITERIOS_M", "n_entrenamiento", "elegir_M", "evaluar_fgarch", "evaluar_far_fgarch"]
+__all__ = ["CRITERIOS_M", "CANDIDATOS_M", "n_entrenamiento", "elegir_M", "evaluar_fgarch", "evaluar_far_fgarch",
+           "far_bosq_medias"]
 
 CRITERIOS_M = ("prediccion", "varianza")
+# M por defecto segun la base; Fourier exige M impar
+CANDIDATOS_M = {"bspline": (4, 6, 8), "fpca": (4, 6, 8), "fourier": (3, 5, 7)}
 
 
 def n_entrenamiento(unidades, corte) -> int:
@@ -49,16 +52,19 @@ def _nombre(base: str, M: int, exogena: bool = False) -> str:
     return f"fgarch_x_{sufijo}" if exogena else f"fgarch_{sufijo}"
 
 
-def elegir_M(Y_ent, tau, candidatos=(4, 6, 8), frac_val: float = 0.2, Z_ent=None, *,
+def elegir_M(Y_ent, tau, candidatos=None, frac_val: float = 0.2, Z_ent=None, *,
              base: str = "bspline", criterio: str = "prediccion", varianza: float = 0.9,
              **opciones) -> tuple[int, dict]:
     """(M, tabla) con el entrenamiento solamente.
 
     "prediccion": tabla {M: QLIKE de validacion}; los M no ajustables se saltan.
     "varianza":   tabla {k: proporcion acumulada de D_n}, M tope = max(candidatos).
+    candidatos = None usa CANDIDATOS_M[base].
     """
     if criterio not in CRITERIOS_M:
         raise ValueError(f"criterio debe ser uno de {CRITERIOS_M}; recibido {criterio!r}.")
+    if candidatos is None:
+        candidatos = CANDIDATOS_M.get(base, (4, 6, 8))
     Y_ent = np.asarray(Y_ent, dtype=float)
     if criterio == "varianza":
         if base != "fpca":
@@ -90,7 +96,7 @@ def elegir_M(Y_ent, tau, candidatos=(4, 6, 8), frac_val: float = 0.2, Z_ent=None
 
 
 def evaluar_fgarch(Y, unidades, tau, corte, Z=None, horizontes=(1, 5), nivel: float = 0.95,
-                   candidatos=(4, 6, 8), *, base: str = "bspline", criterio_M: str = "prediccion",
+                   candidatos=None, *, base: str = "bspline", criterio_M: str = "prediccion",
                    varianza_M: float = 0.9, **opciones) -> dict:
     Y = np.asarray(Y, dtype=float)
     n_ent = n_entrenamiento(unidades, corte)
@@ -142,6 +148,17 @@ def evaluar_fgarch(Y, unidades, tau, corte, Z=None, horizontes=(1, 5), nivel: fl
             "lb_p_y2_ent": ljung_box(np.mean(Y_ent**2, axis=1), 10)[1]}
 
 
+def far_bosq_medias(Y_ent, tau, criterio_far: str = "prediccion", varianza_far: float = 0.95,
+                    p_max: int = 8):
+    """FAR(1) de Bosq ajustado con `Y_ent`; d por "prediccion" (candidatos 1..p_max) o por
+    "varianza" (proporcion `varianza_far`, tope p_max)."""
+    from ..models.far.far_bosq import FARBosq
+    if criterio_far not in ("prediccion", "varianza"):
+        raise ValueError("criterio_far debe ser 'prediccion' o 'varianza'.")
+    componentes = "prediccion" if criterio_far == "prediccion" else float(varianza_far)
+    return FARBosq(tau, 1, componentes, max_componentes=p_max).ajustar(Y_ent)
+
+
 def _medias(Y_ent, tau, p_max: int = 8, criterio_far: str = "prediccion",
             varianza_far: float = 0.95):
     """Modelos de media ajustados con entrenamiento: cero, FAR de Bosq y FAR de KO.
@@ -149,19 +166,17 @@ def _medias(Y_ent, tau, p_max: int = 8, criterio_far: str = "prediccion",
     El FAR de Bosq fija sus componentes por `criterio_far`: "prediccion" (RMSE_F en
     validacion hacia adelante, candidatos 1..p_max) o "varianza" (proporcion explicada).
     """
-    from ..models.far.far_bosq import FAR1Bosq
     from ..models.far.far_ko import FactoresPredictivos, seleccionar_factores
-    bosq = FAR1Bosq(tau, criterio=criterio_far, varianza=varianza_far,
-                    max_componentes=p_max).ajustar(Y_ent)
+    bosq = far_bosq_medias(Y_ent, tau, criterio_far, varianza_far, p_max)
     hp, _ = seleccionar_factores(Y_ent, tau)
     return ({"cero": None, "FAR_Bosq": bosq,
              "FAR_KO": FactoresPredictivos(tau, hp["k"], hp["alpha"]).ajustar(Y_ent)},
-            {"FAR_Bosq": {"p": bosq.p, "criterio": criterio_far},
+            {"FAR_Bosq": {"p": bosq.d_, "criterio": criterio_far},
              "FAR_KO": {"k": hp["k"], "alpha": hp["alpha"]}})
 
 
 def evaluar_far_fgarch(Y, unidades, tau, corte, nivel: float = 0.95,
-                       candidatos=(4, 6, 8), *, p_max: int = 8, criterio_far: str = "prediccion",
+                       candidatos=None, *, p_max: int = 8, criterio_far: str = "prediccion",
                        varianza_far: float = 0.95, base: str = "bspline",
                        criterio_M: str = "prediccion", varianza_M: float = 0.9,
                        **opciones) -> dict:

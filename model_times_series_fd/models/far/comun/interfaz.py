@@ -1,6 +1,6 @@
 """Contrato común de los estimadores FAR.
 
-Lo que recibe cada constructor depende del método (p y criterio en Bosq, k y alpha en
+Lo que recibe cada constructor depende del método (rezagos y componentes en Bosq, k y alpha en
 Kargin-Onatski, k y suavidad en la CCA), pero todos:
 
 * se construyen sobre la grilla `tau` (o un `Dominio`) con `pesos_tau` opcionales;
@@ -10,9 +10,20 @@ Kargin-Onatski, k y suavidad en la CCA), pero todos:
   sólo X[:k + m] (m, el rezago máximo; con un rezago, una fila por curva). `modo` es
   "iterado" (Psi aplicado h veces) o "directo" (operador estimado a h pasos).
 
-Sobre esas dos piezas `ModeloFAR` arma `residuos` e `intervalos`. Tras ajustar, cada método
-expone la forma Psi = sum_j a_j (x) b_j: `pesos_` (b_j), `cargas_` (a_j), `criterio_` (de
-mayor a menor), `d_`, `nucleo(rezago)`, `radio_espectral()` y `proporcion_explicada()`.
+Sobre esas dos piezas `ModeloFAR` arma `residuos` e `intervalos`. Los tres métodos FAR (Bosq,
+KO, CCA) exponen además, con el mismo nombre, tras ajustar:
+
+    mu_, d_, rezagos_, X_ent_
+    importancia_   todas las direcciones, de mayor a menor (lambda_j en Bosq, sigma_j^2 en KO,
+                   r_j^2 en la CCA); `proporcion_explicada()` = sum_{j<=d} / sum_j
+    pesos_, cargas_, direcciones_   la forma Psi = sum_j a_j (x) b_j (b_j, a_j, a_j / ||a_j||)
+    seleccion_     `Seleccion` del truncamiento
+    n_obs_         (T, ecuaciones efectivas)
+    sigma_         covarianza de los residuos a un paso del entrenamiento, en las coordenadas
+                   del método (scores en Bosq, z = (X - mu) sqrt(w) en KO y CCA)
+
+y `nucleo(rezago)`, `radio_espectral()`, `resumen()`, `tabla_validacion()` y un `repr` de una
+línea. Con criterio "fijo" o "varianza", `seleccion_` se calcula la primera vez que se pide.
 """
 
 from __future__ import annotations
@@ -20,8 +31,10 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 
 import numpy as np
+import pandas as pd
 
 from ....utils.quadrature import como_dominio
+from .validacion import seleccionar_por_validacion
 
 __all__ = ["ModeloFAR", "curvas", "lista_rezagos"]
 
@@ -51,8 +64,12 @@ class ModeloFAR(ABC):
     """Base de los estimadores FAR: grilla, rezagos, residuos e intervalos.
 
     Las subclases llaman a `super().__init__(tau, pesos_tau, rezagos)` y definen `ajustar`,
-    `predecir`, `nucleo`, `radio_espectral` y `proporcion_explicada`.
+    `predecir`, `nucleo` y `radio_espectral`; los métodos FAR, además, `metodo`, `_clon()`
+    (copia sin ajustar), `_candidato()` y `_estimador()` para `seleccion_` y `resumen()`.
     """
+
+    metodo: str | None = None                            # "bosq", "ko", "cca"
+    _parametros: tuple = ("d",)                          # coordenadas de un candidato
 
     def __init__(self, tau, pesos_tau=None, rezagos=1):
         self.dominio = como_dominio(tau, pesos_tau)
@@ -61,6 +78,9 @@ class ModeloFAR(ABC):
             raise ValueError("Los pesos de cuadratura deben ser positivos.")
         self.rezagos_ = lista_rezagos(rezagos)
         self.m = max(self.rezagos_)                      # rezago maximo
+        self._criterio = "fijo"
+        self._validacion = dict(frac_val=0.2, pliegues=1, h_val=1)
+        self._seleccion = None
 
     # ---------- contrato ----------
     @abstractmethod
@@ -79,9 +99,72 @@ class ModeloFAR(ABC):
     def radio_espectral(self) -> float:
         """Radio espectral de Psi (de la matriz compañera con varios rezagos); < 1 si es estable."""
 
-    @abstractmethod
     def proporcion_explicada(self) -> float:
-        """sum_{j<=k} criterio_j / sum_j criterio_j."""
+        """sum_{j<=d} importancia_j / sum_j importancia_j."""
+        imp = self.importancia_
+        return float(imp[:self.d_].sum() / imp.sum())
+
+    # ---------- seleccion y resumen ----------
+    @property
+    def seleccion_(self):
+        """`Seleccion` del truncamiento; con "fijo" o "varianza", la regla evaluada en la
+        validación hacia adelante del entrenamiento (se calcula al pedirla)."""
+        if self._seleccion is None and getattr(self, "X_ent_", None) is not None:
+            v = self._validacion
+            _, self._seleccion = seleccionar_por_validacion(
+                self.X_ent_, self.dominio, lambda _: self._clon(), [self._candidato()],
+                self._criterio, self._parametros, v["frac_val"], v["pliegues"], v["h_val"])
+        return self._seleccion
+
+    @seleccion_.setter
+    def seleccion_(self, valor) -> None:
+        self._seleccion = valor
+
+    def _clon(self) -> "ModeloFAR":
+        """Copia sin ajustar con la misma configuración (la regla, no el d resuelto)."""
+        raise NotImplementedError(f"{type(self).__name__} no define _clon.")
+
+    def _candidato(self):
+        """Clave del modelo en `Seleccion.errores`."""
+        return self.d_
+
+    def _estimador(self) -> str:
+        return ""
+
+    def _resumen_propio(self) -> dict:
+        return {}
+
+    def tabla_validacion(self) -> pd.DataFrame:
+        """(parámetros del candidato, rmse_val), una fila por candidato evaluado."""
+        return self.seleccion_.tabla()
+
+    def resumen(self) -> pd.Series:
+        """Lo esencial del modelo ajustado, igual en los tres métodos más lo propio de cada uno."""
+        if getattr(self, "X_ent_", None) is None:
+            raise RuntimeError("Ajustar el modelo antes de pedir el resumen.")
+        s = self.seleccion_
+        return pd.Series({
+            "metodo": self.metodo, "rezagos": list(self.rezagos_), "estimador": self._estimador(),
+            "criterio": s.criterio, "d": int(self.d_), "rmse_val": s.rmse_val,
+            "proporcion_explicada": self.proporcion_explicada(),
+            "radio_espectral": self.radio_espectral(),
+            "n_obs": int(self.n_obs_[0]), "n_ecuaciones": int(self.n_obs_[1]),
+            **self._resumen_propio()})
+
+    def __repr__(self) -> str:
+        nombre = type(self).__name__
+        if getattr(self, "X_ent_", None) is None:
+            return f"{nombre}(rezagos={self.rezagos_}, sin ajustar)"
+        if getattr(self, "d_", None) is None:
+            return f"{nombre}(rezagos={self.rezagos_})"
+        criterio = self._seleccion.criterio if self._seleccion is not None else self._criterio
+        return (f"{nombre}(rezagos={self.rezagos_}, d={self.d_} por {criterio}, "
+                f"ρ={self.radio_espectral():.2f})")
+
+    @staticmethod
+    def _covarianza(E) -> np.ndarray:
+        """E' E / n de los residuos (n, dim), sin centrar."""
+        return E.T @ E / E.shape[0]
 
     # ---------- sobre `predecir` ----------
     def residuos(self, X, h: int = 1, modo: str = "iterado") -> np.ndarray:

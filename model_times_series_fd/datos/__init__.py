@@ -1,5 +1,7 @@
-from .beijing import RUTA_BEIJING, curvas_beijing, leer_beijing
-from .binance import RUTA_BTC, curvas_diarias, curvas_por_unidad, leer_velas
+"""Datos: `auxiliar` descarga a data/raw; `uso` lee desde data/raw. Se reexporta `uso`."""
 
-__all__ = ["RUTA_BEIJING", "RUTA_BTC", "curvas_beijing", "curvas_diarias", "curvas_por_unidad",
-           "leer_beijing", "leer_velas"]
+from .rutas import CACHE_ELECTRICIDAD, RAW, RUTA_BEIJING, RUTA_BTC, RUTA_ELECTRICIDAD
+from .uso import *  # noqa: F401,F403
+from .uso import __all__ as _uso
+
+__all__ = ["RAW", "RUTA_BTC", "RUTA_BEIJING", "RUTA_ELECTRICIDAD", "CACHE_ELECTRICIDAD", *_uso]

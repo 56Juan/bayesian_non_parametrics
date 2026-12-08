@@ -8,9 +8,18 @@ con entrenamiento:
     F_h   = sum_t z_{t+h} S_t' / (n_s - h)
 
 Con un rezago son Gamma = Z'Z/n y F_1 = Z_{t+1}'Z_t/(n-1): la C_0 y la D de Bosq
-(`far_bosq.far1`), con la notación Gamma y F de Kargin y Onatski. Cada método da pesos
+(`far_bosq.far`), con la notación Gamma y F de Kargin y Onatski. Cada método da pesos
 B (dim, k) y cargas A (G, k); el operador es Psi = A B' = sum_j a_j (x) b_j y el núcleo en la
 grilla, psi(tau_i, s_j) = Psi_ij / (sqrt(w_i) sqrt(w_j)).
+
+k se recorta al rango numérico de F_h (`_rango`): con curvas representadas en una base de K
+funciones el rango es a lo más K, y más allá no hay señal (en la CCA, los b_j serían
+direcciones arbitrarias del núcleo). `d_` es el k efectivo.
+
+`sigma_` (G, G) es la covarianza de los residuos a un paso del entrenamiento en las coordenadas
+z; `n_obs_` = (T, T - m). `ajustar(X, seleccion)` guarda la `Seleccion` de `seleccionar_factores`
+o `seleccionar_canonico`; sin ella, `seleccion_` evalúa el k fijo con la validación hacia
+adelante por defecto (frac_val 0.2, un pliegue, h = 1).
 """
 
 from __future__ import annotations
@@ -41,10 +50,12 @@ def fijar_signo(V) -> np.ndarray:
 
 class FARGrilla(ModeloFAR):
     """`ModeloFAR` con el operador en la grilla. Tras ajustar: `pesos_` (k, G * nrez),
-    `cargas_` (k, G), `criterio_` (de mayor a menor), `direcciones_` (cargas con norma L2
+    `cargas_` (k, G), `importancia_` (de mayor a menor), `direcciones_` (cargas con norma L2
     uno) y `B_` (G * nrez, G), la matriz que lleva el estado (fila) a la curva siguiente: Psi'.
-    Las subclases definen `_operador(h, guardar)`.
+    Las subclases definen `_operador(h, guardar)` y `_clon()`.
     """
+
+    _parametros = ("k", "alpha")
 
     def __init__(self, tau, k: int, rezagos, pesos_tau):
         if k < 1:
@@ -54,7 +65,8 @@ class FARGrilla(ModeloFAR):
         self.mu_ = self.B_ = None
 
     # ---------- ajuste ----------
-    def ajustar(self, X):
+    def ajustar(self, X, seleccion=None):
+        """Ajusta con X (T, G); `seleccion`, la `Seleccion` con que se eligió (k, ...)."""
         X = curvas(X, self.tau.size)
         if X.shape[0] <= self.m + 2:
             raise ValueError("Muy pocas curvas para estos rezagos.")
@@ -63,11 +75,15 @@ class FARGrilla(ModeloFAR):
         self._raiz_w = np.sqrt(self.w)
         self._Z = (X - self.mu_) * self._raiz_w
         self.B_ = self._operador(1, guardar=True)
+        self.n_obs_ = (X.shape[0], X.shape[0] - self.m)
+        self.sigma_ = self._covarianza(self.residuos(X) * self._raiz_w)
+        self._seleccion = seleccion
+        self._criterio = "fijo" if seleccion is None else seleccion.criterio
         return self
 
     @abstractmethod
     def _operador(self, h: int, guardar: bool = False) -> np.ndarray:
-        """B (G * nrez, G) del operador a h pasos; con `guardar`, deja pesos, cargas y criterio."""
+        """B (G * nrez, G) del operador a h pasos; con `guardar`, deja pesos, cargas e importancia."""
 
     def _momentos(self, h: int) -> tuple[np.ndarray, np.ndarray]:
         """(Gamma del estado, F_h), en coordenadas."""
@@ -79,14 +95,20 @@ class FARGrilla(ModeloFAR):
             raise ValueError(f"Muy pocas curvas de entrenamiento para h={h}.")
         return S.T @ S / n_s, Z[m - 1 + h:].T @ S[:n_s - h] / (n_s - h)
 
-    def _guardar(self, Bk, Ak, criterio) -> None:
+    @staticmethod
+    def _rango(F, rtol: float = 1e-10) -> int:
+        """Rango numérico de F: valores singulares sobre rtol * el mayor (al menos 1)."""
+        s = np.linalg.svd(F, compute_uv=False)
+        return max(1, int(np.sum(s > rtol * s[0])))
+
+    def _guardar(self, Bk, Ak, importancia) -> None:
         raiz = np.tile(self._raiz_w, len(self.rezagos_))
         normas = np.linalg.norm(Ak, axis=0)
         self.d_ = Bk.shape[1]
         self.pesos_ = Bk.T / raiz
         self.cargas_ = Ak.T / self._raiz_w
         self.direcciones_ = self.cargas_ / np.where(normas > 0, normas, 1.0)[:, None]
-        self.criterio_ = np.asarray(criterio, dtype=float)
+        self.importancia_ = np.asarray(importancia, dtype=float)
 
     # ---------- pronostico ----------
     def predecir(self, X, h: int = 1, modo: str = "iterado") -> np.ndarray:
@@ -128,7 +150,3 @@ class FARGrilla(ModeloFAR):
             raise ValueError(f"rezago {i} no esta en {self.rezagos_}.")
         a, G = self.rezagos_.index(i), self.tau.size
         return self.B_[a * G:(a + 1) * G].T / np.outer(self._raiz_w, self._raiz_w)
-
-    def proporcion_explicada(self) -> float:
-        """sum_{j<=k} criterio_j / sum_j criterio_j."""
-        return float(self.criterio_[:self.d_].sum() / self.criterio_.sum())

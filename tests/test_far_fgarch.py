@@ -55,10 +55,10 @@ def test_dos_modos_del_far_en_el_pipeline():
     rv = ajustar_far_fgarch(Y, u, tau, u[200], p_max=5, candidatos=(3,),
                             criterio_far="varianza", varianza_far=0.8)
     assert rp["diag"]["criterio_far"] == "prediccion" and set(rp["tabla_p"]) <= set(range(1, 6))
-    assert rp["far"].p == min(rp["tabla_p"], key=rp["tabla_p"].get) == rp["diag"]["p"]
+    assert rp["far"].d_ == min(rp["tabla_p"], key=rp["tabla_p"].get) == rp["diag"]["p"]
     acum = np.array([rv["tabla_p"][k] for k in sorted(rv["tabla_p"])])
     assert rv["diag"]["criterio_far"] == "varianza" and np.all(np.diff(acum) >= 0)
-    assert rv["far"].p == min(int(np.searchsorted(acum, 0.8 - 1e-12)) + 1, 5)      # tope p_max
+    assert rv["far"].d_ == min(int(np.searchsorted(acum, 0.8 - 1e-12)) + 1, 5)      # tope p_max
     with pytest.raises(ValueError):
         ajustar_far_fgarch(Y, u, tau, u[200], criterio_far="otro")
 

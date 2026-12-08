@@ -99,9 +99,18 @@ def test_curva_retorno_es_la_diferencia_de_la_acumulada():
     assert np.allclose(R[0, 1:], 1e-4)
 
 
-def test_far1bosq_en_el_esquema_rodante():
-    from model_times_series_fd.models.far.far_bosq import FAR1Bosq
+def test_farbosq_en_el_esquema_rodante():
+    from model_times_series_fd.models.far.far_bosq import FARBosq
     X = serie()
     por_h, diag = pronostico_rodante(X, TAU, 90, (1, 2), origenes=range(100, 110),
-                                     fabrica=lambda: FAR1Bosq(TAU, 2))
+                                     fabrica=lambda: FARBosq(TAU, 1, 2))
     assert por_h[1]["FAR"].shape == (10, TAU.size) and (diag.d == 2).all()
+
+
+def test_fabrica_canonico():
+    from model_times_series_fd.models.far.far_cca import FARCanonico
+    X = serie()
+    por_h, diag = pronostico_rodante(X, TAU, 90, (1,), origenes=range(100, 110),
+                                     fabrica=lambda: FARCanonico(TAU, k=2))
+    assert por_h[1]["FAR"].shape == (10, TAU.size)
+    assert ((diag.var_explicada > 0) & (diag.var_explicada <= 1)).all()

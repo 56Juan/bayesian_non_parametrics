@@ -14,13 +14,14 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 
+import numpy as np
 import pandas as pd
 
 from ..bases.bsplines import BaseBSpline
 from ..bases.fourier import BaseFourier
 from ..bases.suavizado import elegir_K
 from ..datos import curvas_por_unidad
-from ..models.far.far_bosq import FAR1Bosq
+from ..models.far.far_bosq import FARBosq
 from ..models.far.far_ko import FactoresPredictivos, seleccionar_factores
 from .rodante import pronostico_rodante, tabla_rodante
 
@@ -81,19 +82,20 @@ def preparar_curvas(velas, cfg: Configuracion):
 
 def _hiperparametros(primera, tau, cfg: Configuracion) -> dict:
     if cfg.metodo == "bosq":
-        far = FAR1Bosq(tau, criterio=cfg.criterio, varianza=cfg.varianza,
-                       max_componentes=cfg.p_max, frac_val=cfg.frac_val).ajustar(primera)
-        sel = far.seleccion_
-        tabla = (sel["errores"] if cfg.criterio == "prediccion"
-                 else {k + 1: float(v) for k, v in enumerate(sel["varianza_acumulada"])})
-        return {"p": far.p, "tabla": tabla}
+        componentes = "prediccion" if cfg.criterio == "prediccion" else float(cfg.varianza)
+        far = FARBosq(tau, 1, componentes, max_componentes=cfg.p_max,
+                      frac_val=cfg.frac_val).ajustar(primera)
+        acum = np.cumsum(far.autovalores_) / far.autovalores_.sum()
+        tabla = (far.seleccion_.errores if cfg.criterio == "prediccion"
+                 else {k + 1: float(v) for k, v in enumerate(acum[:50])})
+        return {"p": far.d_, "tabla": tabla}
     el, tabla = seleccionar_factores(primera, tau, cfg.ks, cfg.alphas, frac_val=cfg.frac_val)
     return {"k": el["k"], "alpha": el["alpha"], "tabla": tabla}
 
 
 def _fabrica(tau, cfg: Configuracion, hp: dict):
     if cfg.metodo == "bosq":
-        return lambda: FAR1Bosq(tau, hp["p"])
+        return lambda: FARBosq(tau, 1, int(hp["p"]))
     return lambda: FactoresPredictivos(tau, hp["k"], hp["alpha"])
 
 

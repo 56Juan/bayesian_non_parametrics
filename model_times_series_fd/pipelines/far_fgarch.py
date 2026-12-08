@@ -22,14 +22,13 @@ import numpy as np
 import pandas as pd
 
 from ..fit.metricas import evaluar
-from ..models.far.far_bosq import FAR1Bosq
 from ..models.garch_funcional import EWMAFuncional, FGARCH11, VarianzaConstante, ljung_box, qlike_f
-from .fgarch import elegir_M, n_entrenamiento
+from .fgarch import elegir_M, far_bosq_medias, n_entrenamiento
 
 __all__ = ["ajustar_far_fgarch"]
 
 
-def ajustar_far_fgarch(Y, unidades, tau, corte, p_max: int = 8, candidatos=(4, 6, 8),
+def ajustar_far_fgarch(Y, unidades, tau, corte, p_max: int = 8, candidatos=None,
                        nivel: float = 0.95, *, criterio_far: str = "prediccion",
                        varianza_far: float = 0.95, base: str = "bspline",
                        criterio_M: str = "prediccion", varianza_M: float = 0.9,
@@ -41,11 +40,10 @@ def ajustar_far_fgarch(Y, unidades, tau, corte, p_max: int = 8, candidatos=(4, 6
         raise ValueError(f"corte deja {n_ent} curvas de entrenamiento de {len(Y)}.")
     Y_ent = Y[:n_ent]
 
-    far = FAR1Bosq(tau, criterio=criterio_far, varianza=varianza_far,
-                   max_componentes=p_max).ajustar(Y_ent)
-    sel = far.seleccion_
-    tabla_p = (sel["errores"] if criterio_far == "prediccion"
-               else {k + 1: float(v) for k, v in enumerate(sel["varianza_acumulada"])})
+    far = far_bosq_medias(Y_ent, tau, criterio_far, varianza_far, p_max)
+    acum = np.cumsum(far.autovalores_) / far.autovalores_.sum()
+    tabla_p = (far.seleccion_.errores if criterio_far == "prediccion"
+               else {k + 1: float(v) for k, v in enumerate(acum[:50])})
     pred_sig = far.predecir(Y)                          # fila t: FAR(Y_t) = pronostico de t+1
     E = np.empty_like(Y)
     E[0] = Y[0] - far.mu_
@@ -77,11 +75,11 @@ def ajustar_far_fgarch(Y, unidades, tau, corte, p_max: int = 8, candidatos=(4, 6
     fg = varianzas["fgarch"]
     eps = E / np.sqrt(s2_un_paso["fgarch"])
     diag = {
-        "criterio_far": criterio_far, "p": far.p, "base": base, "criterio_M": criterio_M, "M": M,
+        "criterio_far": criterio_far, "p": far.d_, "base": base, "criterio_M": criterio_M, "M": M,
         "estimador": fg.estimador, "inicio": fg.inicio, "intercepto": fg.intercepto,
         "n_ent": n_ent, "n_prueba": len(origen),
         "radio_espectral_far": far.radio_espectral(),
-        "varianza_explicada_far": far.varianza_explicada(),
+        "varianza_explicada_far": far.proporcion_explicada(),
         "persistencia_fgarch": fg.persistencia(),
         "lyapunov_fgarch": fg.exponente_lyapunov("producto"),
         "lyapunov_hs_fgarch": fg.exponente_lyapunov("hs"),

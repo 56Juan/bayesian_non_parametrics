@@ -6,11 +6,15 @@ Los intervalos usan los residuos de entrenamiento del propio modelo.
 
 from __future__ import annotations
 
+import itertools
+
 import numpy as np
 import pandas as pd
 
 from ..fit.metricas import evaluar, evaluar_ventanas
-from ..models.far.far_bosq import FARp, seleccionar_far_p
+from ..models.far.comun import bloques_de_validacion, validar_por_prediccion
+from ..models.far.far_bosq import FARBosq
+from ..utils.quadrature import como_dominio
 from .pronostico import pronostico_modelo, referencias
 
 __all__ = ["ajustar_far", "evaluar_corrida"]
@@ -18,15 +22,23 @@ __all__ = ["ajustar_far", "evaluar_corrida"]
 
 def ajustar_far(X, i_ini: int, tau, p_max: int = 3, varianzas=(0.90, 0.95, 0.99),
                 frac_val: float = 0.2, max_componentes: int | None = None):
-    """Elige (rezagos, varianza) en validacion y reajusta con todo el entrenamiento.
+    """Elige (rezagos 1..p, varianza) en validacion y reajusta con todo el entrenamiento.
 
-    Se reajusta pasando `varianza` (no `componentes`): d puede cambiar; se reportan ambos.
+    Se reajusta con la regla de varianza (no con d): d puede cambiar; se reportan ambos.
+    Devuelve (modelo, elegido, {(p, varianza): RMSE_F}).
     """
-    elegido, tabla = seleccionar_far_p(X[:i_ini], tau, p_max, varianzas, frac_val,
-                                       max_componentes=max_componentes)
-    modelo = FARp(tau, elegido["rezagos"], varianza=elegido["varianza"],
-                  max_componentes=max_componentes).ajustar(X[:i_ini])
-    elegido = {**elegido, "componentes_validacion": elegido.pop("componentes"),
+    dom = como_dominio(tau)
+
+    def construir(c):
+        return FARBosq(dom, c[0], float(c[1]), max_componentes=max_componentes)
+
+    (p, v), tabla = validar_por_prediccion(
+        X[:i_ini], dom, construir, list(itertools.product(range(1, int(p_max) + 1), varianzas)),
+        1, "iterado", frac_val, 1)
+    a0 = bloques_de_validacion(i_ini, frac_val)[0][0]
+    modelo = construir((p, v)).ajustar(X[:i_ini])
+    elegido = {"rezagos": p, "varianza": v,
+               "componentes_validacion": construir((p, v)).ajustar(X[:a0]).d_,
                "componentes_final": modelo.d_}
     return modelo, elegido, tabla
 

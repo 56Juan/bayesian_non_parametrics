@@ -1,12 +1,13 @@
-# Paquete model_times_series_fd (probado con Python 3.14)
+# Paquete model_times_series_fd (Python >= 3.12, lo exigen numpy y scipy; probado con 3.14)
 numpy>=2.5
 scipy>=1.18
 pandas>=3.0
 matplotlib>=3.11
 
-# Notebooks
+# Notebooks (nbclient trae `jupyter execute`)
 ipykernel>=7.3
 nbformat>=5.11
+nbclient>=0.11
 
 # Tests
 pytest>=9.1

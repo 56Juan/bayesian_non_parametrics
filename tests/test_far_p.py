@@ -2,7 +2,8 @@ import numpy as np
 import pytest
 
 from model_times_series_fd.fit.metricas import picp, rmse_f
-from model_times_series_fd.models.far.far_bosq import FAR1Bosq, FARp, seleccionar_far_p
+from model_times_series_fd.models.far.comun import validar_por_prediccion
+from model_times_series_fd.models.far.far_bosq import FARBosq
 
 TAU = np.linspace(0, 1, 101)
 K = 3
@@ -61,17 +62,19 @@ def test_procesos_de_prueba_son_estacionarios():
         assert np.max(np.abs(np.linalg.eigvals(C))) < 0.95
 
 
-def test_rezago_uno_coincide_con_far1(far2):
+def test_rezagos_en_lista_son_mco_a_mano(far2):
     ent, prueba, _ = far2
-    a = FARp(TAU, rezagos=1, componentes=3).ajustar(ent).predecir(prueba)
-    b = FAR1Bosq(TAU, 3, metodo="mco").ajustar(ent).predecir(prueba)
-    assert np.allclose(a, b)
+    m = FARBosq(TAU, [1, 3], 3).ajustar(ent)
+    xi, ori = m.scores_, np.arange(2, len(ent) - 1)
+    B, *_ = np.linalg.lstsq(np.hstack([xi[ori], xi[ori - 2]]), xi[ori + 1], rcond=None)
+    assert m.estimador_ == "mco" and np.allclose(m.A_[1], B[:3].T) and np.allclose(m.A_[3], B[3:].T)
+    assert np.allclose(m.predecir_scores(prueba), m.proyectar(m.predecir(prueba)))
 
 
 def test_far2_recupera_el_oraculo_y_gana_a_rezago_uno(far2):
     ent, prueba, xi = far2
-    m2 = FARp(TAU, rezagos=2, componentes=K).ajustar(ent)
-    m1 = FARp(TAU, rezagos=1, componentes=K).ajustar(ent)
+    m2 = FARBosq(TAU, 2, K).ajustar(ent)
+    m1 = FARBosq(TAU, 1, K).ajustar(ent)
     obs = prueba[2:]
     r2 = rmse_f(obs, m2.predecir(prueba[:-1]), TAU)
     r1 = rmse_f(obs, m1.predecir(prueba[:-1])[1:], TAU)
@@ -85,13 +88,13 @@ def test_radio_espectral_cercano_al_verdadero(far2):
     C = np.zeros((2 * K, 2 * K))
     C[:K, :K], C[:K, K:], C[K:, :K] = A1, A2, np.eye(K)
     verdad = np.max(np.abs(np.linalg.eigvals(C)))
-    assert abs(FARp(TAU, 2, componentes=K).ajustar(ent).radio_espectral() - verdad) < 0.05
+    assert abs(FARBosq(TAU, 2, K).ajustar(ent).radio_espectral() - verdad) < 0.05
 
 
 def test_rezagos_como_lista(far13):
     ent, prueba, xi = far13
-    m = FARp(TAU, rezagos=[1, 3], componentes=K).ajustar(ent)
-    m1 = FARp(TAU, rezagos=1, componentes=K).ajustar(ent)
+    m = FARBosq(TAU, [1, 3], K).ajustar(ent)
+    m1 = FARBosq(TAU, 1, K).ajustar(ent)
     assert m.rezagos_ == [1, 3] and set(m.A_) == {1, 3}
     obs = prueba[3:]
     r = rmse_f(obs, m.predecir(prueba[:-1]), TAU)
@@ -101,35 +104,33 @@ def test_rezagos_como_lista(far13):
 
 def test_proporcion_de_varianza_define_d(far2):
     ent, _, _ = far2
-    m = FARp(TAU, 1, varianza=0.99).ajustar(ent)
+    m = FARBosq(TAU, 1, 0.99).ajustar(ent)
     Z = (ent - ent.mean(0)) * np.sqrt(m.w)
     acum = np.cumsum(np.linalg.svd(Z, compute_uv=False) ** 2)
     acum /= acum[-1]
     assert acum[m.d_ - 1] >= 0.99 > acum[m.d_ - 2]
-    assert m.varianza_explicada() >= 0.99 - 1e-9
-    assert FARp(TAU, 1, varianza=0.5).ajustar(ent).d_ < m.d_
-    assert FARp(TAU, 1, varianza=0.99, max_componentes=2).ajustar(ent).d_ == 2
+    assert m.proporcion_explicada() >= 0.99 - 1e-9
+    assert FARBosq(TAU, 1, 0.5).ajustar(ent).d_ < m.d_
+    assert FARBosq(TAU, 2, 0.99, max_componentes=2).ajustar(ent).d_ == 2
 
 
 def test_dos_modos_de_seleccion_de_d(far2):
     ent, _, _ = far2
-    mv = FARp(TAU, 2, criterio="varianza", varianza=0.9).ajustar(ent)
-    mp = FARp(TAU, 2, criterio="prediccion", max_componentes=6).ajustar(ent)
-    assert mv.seleccion_["criterio"] == "varianza" and mv.varianza_explicada() >= 0.9 - 1e-9
-    err = mp.seleccion_["errores"]
-    assert mp.seleccion_["criterio"] == "prediccion" and mp.seleccion_["componentes"] == mp.d_
+    mv = FARBosq(TAU, 2, 0.9).ajustar(ent)
+    mp = FARBosq(TAU, 2, "prediccion", max_componentes=6).ajustar(ent)
+    assert mv.seleccion_.criterio == "varianza" and mv.proporcion_explicada() >= 0.9 - 1e-9
+    err = mp.seleccion_.errores
+    assert mp.seleccion_.criterio == "prediccion" and mp.seleccion_.d == mp.d_
     assert mp.d_ == min(err, key=err.get) and set(err) <= set(range(1, 7))
     # sobre la dimension verdadera el error queda plano (componentes de ruido): no se exige un d exacto
     assert mp.d_ >= K and err[K] <= 1.01 * err[mp.d_] and err[1] > 1.05 * err[K]
     with pytest.raises(ValueError):
-        FARp(TAU, 1, componentes=3, criterio="prediccion")
-    with pytest.raises(ValueError):
-        FARp(TAU, 1, criterio="otro")
+        FARBosq(TAU, 1, "otro")
 
 
 def test_causalidad_y_forma(far2):
     ent, prueba, _ = far2
-    m = FARp(TAU, 2, componentes=K).ajustar(ent)
+    m = FARBosq(TAU, 2, K).ajustar(ent)
     p0 = m.predecir(prueba)
     assert p0.shape == (len(prueba) - 1, TAU.size)
     alterada = prueba.copy()
@@ -141,7 +142,7 @@ def test_causalidad_y_forma(far2):
 
 def test_directo_e_iterado(far2):
     ent, prueba, _ = far2
-    m = FARp(TAU, 2, componentes=K).ajustar(ent)
+    m = FARBosq(TAU, 2, K).ajustar(ent)
     assert np.allclose(m.predecir(prueba, 1, "iterado"), m.predecir(prueba, 1, "directo"))
     obs = prueba[2 + 1:]
     it = rmse_f(obs, m.predecir(prueba, 2, "iterado")[:-2], TAU)
@@ -151,7 +152,7 @@ def test_directo_e_iterado(far2):
 
 def test_intervalos_far2(far2):
     ent, prueba, _ = far2
-    m = FARp(TAU, 2, componentes=K).ajustar(ent)
+    m = FARBosq(TAU, 2, K).ajustar(ent)
     pred, li, ls = m.intervalos(prueba[:-1], nivel=0.95)
     assert np.all(ls >= li)
     assert 0.93 <= picp(prueba[2:], li, ls) <= 0.97
@@ -159,22 +160,24 @@ def test_intervalos_far2(far2):
 
 def test_seleccion_de_rezagos(far2):
     X = np.vstack(far2[:2])[:1500]
-    elegido, errores = seleccionar_far_p(X, TAU, p_max=4, varianzas=(0.95, 0.99))
-    assert elegido["rezagos"] >= 2
+    (p, _), errores = validar_por_prediccion(
+        X, TAU, lambda c: FARBosq(TAU, c[0], c[1]),
+        [(p, v) for p in range(1, 5) for v in (0.95, 0.99)])
+    assert p >= 2
     assert errores[(2, 0.99)] < errores[(1, 0.99)]
 
 
 def test_validaciones(far2):
     ent = far2[0]
     with pytest.raises(ValueError):
-        FARp(TAU, rezagos=0)
+        FARBosq(TAU, rezagos=0)
     with pytest.raises(ValueError):
-        FARp(TAU, rezagos=[0, 2])
+        FARBosq(TAU, rezagos=[0, 2])
     with pytest.raises(ValueError):
-        FARp(TAU, varianza=1.5)
+        FARBosq(TAU, 1, 1.5)
     with pytest.raises(ValueError):
-        FARp(TAU, 3, componentes=30).ajustar(ent[:40])
+        FARBosq(TAU, 3, 30).ajustar(ent[:40])
     with pytest.raises(RuntimeError):
-        FARp(TAU, 2).predecir(ent)
+        FARBosq(TAU, 2).predecir(ent)
     with pytest.raises(ValueError):
-        FARp(TAU, 2, componentes=K).ajustar(ent).predecir(ent[:1])
+        FARBosq(TAU, 2, K).ajustar(ent).predecir(ent[:1])

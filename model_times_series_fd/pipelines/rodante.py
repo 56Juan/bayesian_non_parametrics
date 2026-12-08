@@ -1,6 +1,6 @@
 """Evaluacion rodante: en cada origen t se reajusta con las ultimas `ventana` curvas.
 
-Para cada origen t: ajustar FARp con X[t-ventana+1 .. t], pronosticar t+1..t+H, y
+Para cada origen t: ajustar FARBosq con X[t-ventana+1 .. t], pronosticar t+1..t+H, y
 avanzar `paso` unidades. Nada del futuro de t entra al ajuste (media, FPCA, Psi).
 Los hiperparametros (rezagos, varianza) se fijan de antemano: no se eligen con la prueba.
 """
@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 
 from ..fit.metricas import evaluar, evaluar_ventanas
-from ..models.far.far_bosq import FARp
+from ..models.far.far_bosq import FARBosq
 
 __all__ = ["origenes_tramo", "pronostico_rodante", "tabla_rodante"]
 
@@ -39,8 +39,9 @@ def pronostico_rodante(X, tau, ventana: int, horizontes=(1, 2, 3), origenes=None
                        fabrica=None):
     """Devuelve (por_h, diag).
 
-    `fabrica()` devuelve un modelo sin ajustar con la interfaz de FARp (p. ej.
-    FactoresPredictivos); si es None se usa FARp(tau, rezagos, varianza, max_componentes).
+    `fabrica()` devuelve un modelo sin ajustar con el contrato `ModeloFAR` (p. ej.
+    FactoresPredictivos); si es None se usa FARBosq(tau, rezagos, varianza, max_componentes):
+    con un rezago, Yule-Walker; con varios, MCO.
 
     por_h[h] = dict con 'origen', 'objetivo' (indices de fila), 'obs', 'FAR', 'li', 'ls' y
     las referencias 'media' (de la ventana), 'cero' y 'persistencia' (curva del origen).
@@ -59,7 +60,7 @@ def pronostico_rodante(X, tau, ventana: int, horizontes=(1, 2, 3), origenes=None
     for t in origenes:
         tramo = X[t - ventana + 1:t + 1]
         m = (fabrica() if fabrica is not None else
-             FARp(tau, rezagos, varianza=varianza, max_componentes=max_componentes)).ajustar(tramo)
+             FARBosq(tau, rezagos, float(varianza), max_componentes=max_componentes)).ajustar(tramo)
         hist = tramo[-m.m:]
         for h in horizontes:
             p, li, ls = m.intervalos(hist, h, modo, nivel, tipo)
@@ -68,7 +69,7 @@ def pronostico_rodante(X, tau, ventana: int, horizontes=(1, 2, 3), origenes=None
             a["media"].append(m.mu_); a["cero"].append(np.zeros_like(m.mu_))
             a["persistencia"].append(X[t])
         diag.append({"origen": t, "d": m.d_, "radio_espectral": m.radio_espectral(),
-                     "var_explicada": m.varianza_explicada()})
+                     "var_explicada": m.proporcion_explicada()})
     por_h = {}
     for h, a in acum.items():
         por_h[h] = {"origen": origenes, "objetivo": origenes + h, "obs": X[origenes + h],

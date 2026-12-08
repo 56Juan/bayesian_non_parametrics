@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from model_times_series_fd.models.far.far_bosq import FAR1Bosq, FARp
+from model_times_series_fd.models.far.far_bosq import FARBosq
 from model_times_series_fd.pipelines.pronostico import alinear, pronostico_modelo, referencias
 
 TAU = np.linspace(0, 1, 24)
@@ -28,7 +28,7 @@ def test_alineacion_por_dia_objetivo():
 def test_con_modelos_reales_y_sin_futuro():
     rng = np.random.default_rng(0)
     X = rng.standard_normal((200, TAU.size)).cumsum(axis=1) * 0.1
-    for m in (FAR1Bosq(TAU, 3).ajustar(X[:150]), FARp(TAU, 2, componentes=3).ajustar(X[:150])):
+    for m in (FARBosq(TAU, 1, 3).ajustar(X[:150]), FARBosq(TAU, 2, 3).ajustar(X[:150])):
         for h in (1, 2):
             p0, li, ls = pronostico_modelo(m, X, 150, h, nivel=0.9)
             assert p0.shape == (50, TAU.size) and np.all(ls >= li)

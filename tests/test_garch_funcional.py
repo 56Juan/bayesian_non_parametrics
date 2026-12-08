@@ -438,3 +438,10 @@ def test_pipeline_evaluar_fgarch_con_cada_base(caso, base):
     if base == "bspline":                                 # con FPCA sobre ruido rugoso D_n es casi plana
         assert dg["lyapunov"] < 0
     assert np.isfinite(r["tabla"].qlike).all()
+
+
+def test_elegir_M_fourier_por_defecto(caso):
+    from model_times_series_fd.pipelines.fgarch import CANDIDATOS_M, elegir_M
+    _, Y = caso
+    M, tabla = elegir_M(Y[:600], TAU, base="fourier")
+    assert set(tabla) <= set(CANDIDATOS_M["fourier"]) and M % 2 == 1

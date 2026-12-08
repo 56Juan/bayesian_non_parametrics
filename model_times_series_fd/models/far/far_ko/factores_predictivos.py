@@ -15,9 +15,9 @@ con Gamma y F de `comun.grilla`:
     Psi = sum_{j<=k} a_j (x) b_j.
 
 Gamma_alpha^{-1/2} se calcula con `eigh`; x_j y sigma_j, con la SVD de F Gamma_alpha^{-1/2}.
-`criterio_` = sigma_j^2, la baja del ECM de un paso que aporta el factor j (exacta en la
+`importancia_` = sigma_j^2, la baja del ECM de un paso que aporta el factor j (exacta en la
 muestra con alpha = 0: Teorema 2 del paper). Con rezagos, Gamma es la covarianza del estado
-apilado.
+apilado. k se recorta al rango numerico de F (`FARGrilla._rango`): mas alla sigma_j = 0.
 
 `estimador="rrr_ridge"` es la version anterior del paquete: ridge B = (D'D + lam I)^{-1} D'Y y
 rango reducido sobre los ajustados D B (B_k = B V_k V_k'). Usa Gamma_alpha^{-1} Gamma
@@ -37,7 +37,7 @@ import itertools
 import numpy as np
 
 from ....utils.quadrature import como_dominio
-from ..comun import FARGrilla, fijar_signo, raiz_inversa, validar_por_prediccion
+from ..comun import FARGrilla, fijar_signo, raiz_inversa, seleccionar_por_validacion
 
 __all__ = ["FactoresPredictivos", "seleccionar_factores", "ESTIMADORES"]
 
@@ -49,8 +49,12 @@ class FactoresPredictivos(FARGrilla):
     """FAR de rango k con factores predictivos; interfaz comun de `comun.FARGrilla`.
 
     `pesos_` son los b_j (que combinacion de la curva de hoy forma cada factor), `cargas_` los
-    a_j (curva que suma cada factor al pronostico) y `direcciones_`, las cargas con norma uno.
+    a_j (curva que suma cada factor al pronostico), `direcciones_`, las cargas con norma uno, e
+    `importancia_`, los sigma_j^2 (baja del ECM a un paso de cada factor).
     """
+
+    metodo = "ko"
+    _parametros = ("k", "alpha")
 
     def __init__(self, tau, k: int = 1, alpha: float = 1e-2, rezagos=1, pesos_tau=None, *,
                  estimador: str = "kargin_onatski", escala_alpha: str = "traza"):
@@ -72,7 +76,7 @@ class FactoresPredictivos(FARGrilla):
         alpha = self.alpha * np.trace(Gam) / dim if self.escala_alpha == "traza" else self.alpha
         R = raiz_inversa(Gam + alpha * np.eye(dim))
         _, s, Xt = np.linalg.svd(F @ R, full_matrices=False)
-        k = min(self.k, s.size)
+        k = min(self.k, self._rango(F))
         Bk = fijar_signo(R @ Xt[:k].T)                  # b_j = Gamma_alpha^{-1/2} x_j
         Ak = F @ Bk                                     # a_j = F b_j
         if guardar:
@@ -104,21 +108,34 @@ class FactoresPredictivos(FARGrilla):
         """Nombre anterior de `proporcion_explicada`."""
         return self.proporcion_explicada()
 
+    def _clon(self) -> "FactoresPredictivos":
+        return FactoresPredictivos(self.dominio, self.k, self.alpha, self.rezagos_,
+                                   estimador=self.estimador, escala_alpha=self.escala_alpha)
+
+    def _candidato(self):
+        return (self.k, self.alpha)
+
+    def _estimador(self) -> str:
+        return self.estimador
+
+    def _resumen_propio(self) -> dict:
+        return {"k": self.k, "alpha": self.alpha, "escala_alpha": self.escala_alpha}
+
 
 def seleccionar_factores(X, tau, ks=(1, 2, 3), alphas=(1e-3, 1e-2, 1e-1, 1.0), rezagos=1,
                          frac_val: float = 0.2, pesos_tau=None, *, pliegues: int = 1,
                          h_val: int = 1, estimador: str = "kargin_onatski",
-                         escala_alpha: str = "traza") -> tuple[dict, dict]:
+                         escala_alpha: str = "traza") -> tuple[dict, "Seleccion"]:
     """Elige (k, alpha) por RMSE_F a `h_val` pasos en validacion hacia adelante
     (`validar_por_prediccion`: bloques al final de X, sin tocar la prueba).
 
-    Devuelve (elegido, {(k, alpha): RMSE_F}); `FactoresPredictivos(dominio, **elegido)` arma
-    el modelo elegido.
+    Devuelve (elegido, `Seleccion` con errores {(k, alpha): RMSE_F});
+    `FactoresPredictivos(dominio, **elegido).ajustar(X, seleccion)` arma el modelo elegido.
     """
     dom = como_dominio(tau, pesos_tau)
-    (k, a), errores = validar_por_prediccion(
+    (k, a), sel = seleccionar_por_validacion(
         X, dom, lambda c: FactoresPredictivos(dom, c[0], c[1], rezagos, estimador=estimador,
                                               escala_alpha=escala_alpha),
-        list(itertools.product(ks, alphas)), h_val, "iterado", frac_val, pliegues)
+        itertools.product(ks, alphas), "prediccion", ("k", "alpha"), frac_val, pliegues, h_val)
     return ({"k": k, "alpha": a, "rezagos": rezagos, "estimador": estimador,
-             "escala_alpha": escala_alpha}, errores)
+             "escala_alpha": escala_alpha}, sel)

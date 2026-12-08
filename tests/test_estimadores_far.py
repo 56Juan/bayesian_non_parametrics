@@ -11,7 +11,7 @@ import pytest
 
 from model_times_series_fd.fit.metricas import rmse_f
 from model_times_series_fd.models.far.comun import ModeloFAR, lista_rezagos
-from model_times_series_fd.models.far.far_bosq import FAR1Bosq, FARp
+from model_times_series_fd.models.far.far_bosq import FARBosq
 from model_times_series_fd.models.far.far_cca import (FARCanonico, penalizacion_curvatura,
                                                       seleccionar_canonico)
 from model_times_series_fd.models.far.far_ko import FactoresPredictivos, seleccionar_factores
@@ -35,15 +35,15 @@ def _base():
 E = _base()
 
 
-def simular(n, seed=0):
+def simular(n, seed=0, ruido=RUIDO):
     rng = np.random.default_rng(seed)
     xi = np.empty((n, 3))
     xi[0] = rng.standard_normal(3) * np.sqrt(S2 / (1 - RHO**2))
     eps = rng.standard_normal((n, 3)) * np.sqrt(S2)
     for t in range(1, n):
         xi[t] = RHO * xi[t - 1] + eps[t]
-    ruido = rng.standard_normal((n, G)) * np.sqrt(RUIDO) / RAIZ_W
-    return 0.5 + TAU + xi @ E + ruido, xi
+    blanco = rng.standard_normal((n, G)) * np.sqrt(ruido) / RAIZ_W
+    return 0.5 + TAU + xi @ E + blanco, xi
 
 
 def _momentos(X):
@@ -70,7 +70,7 @@ def datos():
 @pytest.fixture(scope="module")
 def k1(datos):
     ent = datos[0]
-    return {"bosq": FAR1Bosq(TAU, p=1).ajustar(ent),
+    return {"bosq": FARBosq(TAU, 1, 1).ajustar(ent),
             "ko": FactoresPredictivos(TAU, 1, 1e-3).ajustar(ent),
             "cca": FARCanonico(TAU, 1, 1e-4).ajustar(ent)}
 
@@ -83,7 +83,7 @@ def test_con_k1_cada_metodo_elige_su_direccion(datos, k1):
         assert c.argmax() == j and c[j] > 0.99, (nombre, c)
     assert _coseno(k1["bosq"].pesos_[0], E[0]) > 0.99     # autofuncion de mayor varianza
     assert _coseno(k1["ko"].cargas_[0], E[1]) > 0.99      # carga en la direccion que predice
-    assert k1["cca"].criterio_[0] == pytest.approx(0.95**2, abs=0.03)
+    assert k1["cca"].importancia_[0] == pytest.approx(0.95**2, abs=0.03)
 
 
 def test_ecm_con_k1_ordenado_ko_cca_bosq(datos, k1):
@@ -104,7 +104,7 @@ def test_ko_cada_factor_baja_el_ecm_en_sigma2(datos):
     for k in (1, 2, 3):
         ko = FactoresPredictivos(TAU, k, 0.0, escala_alpha="absoluta").ajustar(ent)
         ecm.append(np.mean(ko.residuos(ent) ** 2 @ W))
-    assert np.allclose(-np.diff(ecm), ko.criterio_[:3], rtol=1e-3)
+    assert np.allclose(-np.diff(ecm), ko.importancia_[:3], rtol=1e-3)
 
 
 @pytest.mark.parametrize("cero", [0.0, 1e-10])
@@ -112,7 +112,7 @@ def test_k_completo_los_tres_nucleos_son_yule_walker(datos, cero):
     ent = datos[0][:5000]
     gamma, F = _momentos(ent)
     psi = np.linalg.solve(gamma, F.T).T / np.outer(RAIZ_W, RAIZ_W)      # F Gamma^{-1}
-    modelos = {"bosq": FAR1Bosq(TAU, p=G),
+    modelos = {"bosq": FARBosq(TAU, 1, G),
                "ko": FactoresPredictivos(TAU, G, cero, escala_alpha="absoluta"),
                "cca": FARCanonico(TAU, G, cero)}
     for nombre, m in modelos.items():
@@ -130,7 +130,7 @@ def test_ko_es_la_formula_del_paper(datos):
     R = (U / np.sqrt(e)) @ U.T
     sigma2 = np.linalg.eigvalsh(R @ F.T @ F @ R)[::-1]
     B, A = (ko.pesos_ * RAIZ_W).T, (ko.cargas_ * RAIZ_W).T             # en coordenadas
-    assert np.allclose(ko.criterio_, sigma2[:ko.criterio_.size])
+    assert np.allclose(ko.importancia_, sigma2[:ko.importancia_.size])
     assert np.allclose(B.T @ gamma_a @ B, np.eye(3), atol=1e-10)       # b_j Gamma_a-ortonormales
     assert np.allclose(A, F @ B)                                       # a_j = F b_j
     assert ko.proporcion_explicada() == pytest.approx(sigma2[:3].sum() / sigma2.sum())
@@ -143,11 +143,11 @@ def test_cca_resuelve_el_problema_generalizado(datos):
     gamma, F = _momentos(ent)
     gamma_l = gamma + lam * cca.P_
     B, A = (cca.pesos_ * RAIZ_W).T, (cca.cargas_ * RAIZ_W).T
-    r2 = cca.criterio_[:3]
+    r2 = cca.importancia_[:3]
     assert np.allclose(F.T @ np.linalg.solve(gamma_l, F @ B), gamma_l @ B * r2, rtol=1e-6, atol=1e-9)
     assert np.allclose(B.T @ gamma_l @ B, np.eye(3), atol=1e-8)        # Gamma_l-ortonormales
     assert np.allclose(A, F @ B @ np.linalg.inv(B.T @ gamma @ B))      # regresion general
-    assert np.all((r2 > 0) & (r2 < 1)) and np.all(np.diff(cca.criterio_) <= 1e-12)
+    assert np.all((r2 > 0) & (r2 < 1)) and np.all(np.diff(cca.importancia_) <= 1e-12)
 
 
 @pytest.mark.parametrize("tau", [TAU, np.sort(np.r_[0.0, 1.0, np.random.default_rng(1).uniform(size=25)])])
@@ -202,8 +202,8 @@ def test_llamadas_anteriores_siguen_funcionando(datos):
 
 # ---------- interfaz comun ----------
 CONSTRUCTORES = {
-    "bosq": lambda r=1: FAR1Bosq(TAU, p=3),
-    "farp": lambda r=1: FARp(TAU, r, componentes=3),
+    "bosq": lambda r=1: FARBosq(TAU, 1, 3),
+    "farp": lambda r=1: FARBosq(TAU, r, 3),
     "ko": lambda r=1: FactoresPredictivos(TAU, 3, 1e-2, r),
     "cca": lambda r=1: FARCanonico(TAU, 3, 1e-2, r),
 }
@@ -216,7 +216,7 @@ def test_interfaz_comun(datos, nombre):
     assert isinstance(m, ModeloFAR)
     k = m.d_
     assert m.pesos_.shape == (k, G) and m.cargas_.shape == (k, G)
-    assert np.all(np.diff(m.criterio_) <= 1e-12)          # de mayor a menor
+    assert np.all(np.diff(m.importancia_) <= 1e-12)          # de mayor a menor
     assert 0 < m.proporcion_explicada() <= 1
     psi = m.nucleo()
     assert np.allclose(psi, m.cargas_.T @ m.pesos_)       # psi = sum_j a_j (x) b_j
@@ -256,15 +256,33 @@ def test_sin_look_ahead(datos, nombre):
     assert np.array_equal(m1.nucleo(), psi)               # predecir no toca lo ajustado
 
 
+@pytest.mark.parametrize("rezagos", [1, [1, 2]])
+@pytest.mark.parametrize("clase", [FactoresPredictivos, FARCanonico])
+def test_k_sobre_el_rango_de_las_curvas_se_recorta(clase, rezagos):
+    """Curvas de rango 3 (sin ruido, como tras suavizar en una base chica): k = 10 da el
+    mismo modelo que k = 3, sin direcciones fuera de los datos que inflen el radio espectral."""
+    X = simular(1500, ruido=0.0)[0]
+    ent, prueba = X[:1200], X[1200:]
+    m3, m10 = clase(TAU, 3, 1e-6, rezagos).ajustar(ent), clase(TAU, 10, 1e-6, rezagos).ajustar(ent)
+    assert m10.d_ == 3 and m10.pesos_.shape[0] == 3
+    assert np.array_equal(m10.predecir(prueba, 5), m3.predecir(prueba, 5))
+    assert m10.radio_espectral() == pytest.approx(0.95, abs=0.02)
+
+
 # ---------- seleccion y validaciones ----------
 def test_selectores_por_validacion_hacia_adelante(datos):
     ent = datos[0][:1500]
-    hp, tab = seleccionar_factores(ent, TAU, ks=(1, 2), alphas=(1e-3, 1e-1), pliegues=2, h_val=2)
+    hp, sel = seleccionar_factores(ent, TAU, ks=(1, 2), alphas=(1e-3, 1e-1), pliegues=2, h_val=2)
+    tab = sel.errores
     assert len(tab) == 4 and (hp["k"], hp["alpha"]) == min(tab, key=tab.get) and hp["k"] == 2
-    assert FactoresPredictivos(TAU, **hp).ajustar(ent).d_ == 2
-    hc, tc = seleccionar_canonico(ent, TAU, ks=(1, 2), suavidades=(1e-4, 1.0), pliegues=2)
+    assert sel.d == 2 and sel.validacion == {"frac_val": 0.2, "pliegues": 2, "h_val": 2}
+    ko = FactoresPredictivos(TAU, **hp).ajustar(ent, sel)
+    assert ko.d_ == 2 and ko.seleccion_ is sel and ko.resumen()["rmse_val"] == tab[(2, hp["alpha"])]
+    hc, sc = seleccionar_canonico(ent, TAU, ks=(1, 2), suavidades=(1e-4, 1.0), pliegues=2)
+    tc = sc.errores
     assert len(tc) == 4 and (hc["k"], hc["suavidad"]) == min(tc, key=tc.get) and hc["k"] == 2
-    assert FARCanonico(TAU, **hc).ajustar(ent).d_ == 2
+    assert FARCanonico(TAU, **hc).ajustar(ent, sc).d_ == 2
+    assert list(sc.tabla().columns) == ["k", "suavidad", "rmse_val"] and len(sc.tabla()) == 4
 
 
 def test_validaciones():
@@ -281,4 +299,4 @@ def test_validaciones():
     with pytest.raises(RuntimeError):
         FARCanonico(TAU).nucleo()
     with pytest.raises(RuntimeError):
-        FAR1Bosq(TAU, p=1).nucleo()
+        FARBosq(TAU, 1, 1).nucleo()

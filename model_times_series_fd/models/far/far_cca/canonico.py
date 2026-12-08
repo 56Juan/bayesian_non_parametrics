@@ -22,8 +22,10 @@ de z_{t+1} sobre los factores <S_t, b_j>:
 
     Psi = F B (B' Gamma B)^{-1} B',   cargas_ = columnas de F B (B' Gamma B)^{-1}.
 
-`criterio_` = r_j^2, la correlacion canonica (regularizada) al cuadrado de cada factor. NO es la
+`importancia_` = r_j^2, la correlacion canonica (regularizada) al cuadrado de cada factor. NO es la
 baja del ECM: un factor muy correlacionado pero de varianza minima predice poco.
+k se recorta al rango numerico de F (`FARGrilla._rango`): mas alla r_j = 0, y los b_j serian
+direcciones arbitrarias del nucleo que, en la regresion conjunta, inflan el radio espectral.
 `escala_suavidad="traza"` (por defecto): l = suavidad tr(Gamma_Y) / tr(P); `"absoluta"`: l = suavidad.
 """
 
@@ -34,7 +36,7 @@ import itertools
 import numpy as np
 
 from ....utils.quadrature import como_dominio
-from ..comun import FARGrilla, fijar_signo, raiz_inversa, validar_por_prediccion
+from ..comun import FARGrilla, fijar_signo, raiz_inversa, seleccionar_por_validacion
 
 __all__ = ["FARCanonico", "seleccionar_canonico", "penalizacion_curvatura"]
 
@@ -63,8 +65,12 @@ class FARCanonico(FARGrilla):
     """FAR de rango k sobre las k primeras correlaciones canonicas; interfaz de `comun.FARGrilla`.
 
     `pesos_` son los b_j (pesos canonicos de la curva de hoy), `cargas_` los coeficientes de la
-    regresion de la curva de manana sobre los factores y `criterio_`, los r_j^2.
+    regresion de la curva de manana sobre los factores e `importancia_`, los r_j^2 (correlacion
+    canonica al cuadrado; no es la baja del ECM).
     """
+
+    metodo = "cca"
+    _parametros = ("k", "suavidad")
 
     def __init__(self, tau, k: int = 1, suavidad: float = 1.0, rezagos=1, pesos_tau=None, *,
                  escala_suavidad: str = "traza"):
@@ -86,7 +92,7 @@ class FARCanonico(FARGrilla):
         Ry = raiz_inversa(Gy + lam * self.P_)
         Rs = raiz_inversa(Gam + lam * np.kron(np.eye(len(self.rezagos_)), self.P_))
         _, r, Xt = np.linalg.svd(Ry @ F @ Rs, full_matrices=False)
-        k = min(self.k, r.size)
+        k = min(self.k, self._rango(F))
         Bk = fijar_signo(Rs @ Xt[:k].T)                         # pesos canonicos b_j
         Ak = F @ Bk @ np.linalg.pinv(Bk.T @ Gam @ Bk, hermitian=True)
         if guardar:
@@ -94,18 +100,33 @@ class FARCanonico(FARGrilla):
             self._guardar(Bk, Ak, r**2)
         return Bk @ Ak.T
 
+    def _clon(self) -> "FARCanonico":
+        return FARCanonico(self.dominio, self.k, self.suavidad, self.rezagos_,
+                           escala_suavidad=self.escala_suavidad)
+
+    def _candidato(self):
+        return (self.k, self.suavidad)
+
+    def _estimador(self) -> str:
+        return "canonico"
+
+    def _resumen_propio(self) -> dict:
+        return {"k": self.k, "suavidad": self.suavidad, "escala_suavidad": self.escala_suavidad}
+
 
 def seleccionar_canonico(X, tau, ks=(1, 2, 3), suavidades=(1e-4, 1e-2, 1.0, 1e2, 1e4),
                          rezagos=1, frac_val: float = 0.2, pesos_tau=None, *, pliegues: int = 1,
-                         h_val: int = 1, escala_suavidad: str = "traza") -> tuple[dict, dict]:
+                         h_val: int = 1, escala_suavidad: str = "traza") -> tuple[dict, "Seleccion"]:
     """Elige (k, suavidad) por RMSE_F a `h_val` pasos en validacion hacia adelante
     (`validar_por_prediccion`: bloques al final de X, sin tocar la prueba).
 
-    Devuelve (elegido, {(k, suavidad): RMSE_F}); `FARCanonico(dominio, **elegido)` arma el modelo.
+    Devuelve (elegido, `Seleccion` con errores {(k, suavidad): RMSE_F});
+    `FARCanonico(dominio, **elegido).ajustar(X, seleccion)` arma el modelo.
     """
     dom = como_dominio(tau, pesos_tau)
-    (k, lam), errores = validar_por_prediccion(
+    (k, lam), sel = seleccionar_por_validacion(
         X, dom, lambda c: FARCanonico(dom, c[0], c[1], rezagos, escala_suavidad=escala_suavidad),
-        list(itertools.product(ks, suavidades)), h_val, "iterado", frac_val, pliegues)
+        itertools.product(ks, suavidades), "prediccion", ("k", "suavidad"), frac_val, pliegues,
+        h_val)
     return ({"k": k, "suavidad": lam, "rezagos": rezagos, "escala_suavidad": escala_suavidad},
-            errores)
+            sel)
