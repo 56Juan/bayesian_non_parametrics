@@ -20,8 +20,8 @@ def columnas_activas(df: pd.DataFrame) -> list:
 def seleccionar(df: pd.DataFrame, desde, hasta, columnas=None) -> pd.DataFrame:
     """Recorta `df` a los días `desde`..`hasta` (inclusive, días completos) y, si se dan,
     a `columnas`."""
-    dia = df.index.normalize()
-    ini, fin = (pd.Timestamp(f).tz_localize(dia.tz) if dia.tz is not None and pd.Timestamp(f).tz is None
-                else pd.Timestamp(f) for f in (desde, hasta))
-    sel = df[(dia >= ini.normalize()) & (dia <= fin.normalize())]
+    i = df.index
+    dia = (i.tz_localize(None) if i.tz is not None else i).normalize()  # fecha local del reloj
+    ini, fin = (pd.Timestamp(f).tz_localize(None).normalize() for f in (desde, hasta))
+    sel = df[(dia >= ini) & (dia <= fin)]
     return sel if columnas is None else sel[list(columnas)]
