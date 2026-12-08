@@ -2,9 +2,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from model_times_series_fd.datos import (CACHE_ELECTRICIDAD, RUTA_BEIJING, RUTA_BTC, RUTA_ELECTRICIDAD,
-                                         cargar_conjunto, corregir_cambio_hora,
-                                         leer_electricidad, particion, revisar_curvas)
+from model_times_series_fd.analisis import (CACHE_ELECTRICIDAD, carga_agregada, cargar_conjunto,
+                                            corregir_cambio_hora, particion, revisar_curvas)
+from model_times_series_fd.datos import RUTA_BEIJING, RUTA_BTC, RUTA_ELECTRICIDAD
 
 
 def test_particion():
@@ -34,7 +34,7 @@ def test_cambio_de_hora_sintetico():
 @pytest.mark.skipif(not (RUTA_ELECTRICIDAD.exists() or CACHE_ELECTRICIDAD.exists()),
                     reason="faltan los datos de electricidad")
 def test_electricidad():
-    s = leer_electricidad()
+    s = carga_agregada()
     assert len(s.attrs["clientes"]) == 159
     _, cambios = corregir_cambio_hora(s)
     assert (cambios.tipo == "hueco").sum() == 3 and (cambios.tipo == "doble").sum() == 3

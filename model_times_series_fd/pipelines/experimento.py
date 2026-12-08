@@ -20,7 +20,7 @@ import pandas as pd
 from ..bases.bsplines import BaseBSpline
 from ..bases.fourier import BaseFourier
 from ..bases.suavizado import elegir_K
-from ..datos import curvas_por_unidad
+from ..analisis import curvas_por_unidad
 from ..models.far.far_bosq import FARBosq
 from ..models.far.far_ko import FactoresPredictivos, seleccionar_factores
 from .rodante import pronostico_rodante, tabla_rodante

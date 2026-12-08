@@ -18,10 +18,10 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
-from ..rutas import CACHE_ELECTRICIDAD, RUTA_BEIJING, RUTA_BTC, RUTA_ELECTRICIDAD
-from .beijing import curvas_beijing, leer_beijing
-from .binance import curvas_por_unidad, leer_velas
-from .electricidad import curvas_electricidad, leer_electricidad
+from ..datos import RUTA_BEIJING, RUTA_BTC, RUTA_ELECTRICIDAD, leer_beijing, leer_velas
+from .beijing import curvas_beijing
+from .binance import curvas_por_unidad, preparar_velas
+from .electricidad import CACHE_ELECTRICIDAD, carga_agregada, curvas_electricidad
 
 __all__ = ["CONJUNTOS", "Conjunto", "cargar_conjunto", "particion", "revisar_curvas"]
 
@@ -85,7 +85,7 @@ def cargar_conjunto(nombre: str, corte=None, **opciones) -> Conjunto:
     corte = pd.Timestamp(op.pop("corte") if corte is None else corte)
     op.pop("corte", None)
     if nombre == "btc":
-        velas = leer_velas(op.pop("ruta", RUTA_BTC))
+        velas = preparar_velas(leer_velas(op.pop("ruta", RUTA_BTC)))
         X, u, tau, inc = curvas_por_unidad(velas, "1D", op["frecuencia"], op["curva"])
         if op["curva"] == "log_vol":
             malos = X <= _PISO_LOG_VOL + 1e-9
@@ -97,7 +97,7 @@ def cargar_conjunto(nombre: str, corte=None, **opciones) -> Conjunto:
         X, u, tau, inc = curvas_beijing(d, op.get("estaciones"), op["log"], op.get("piso", 1.0))
         desc = f"Beijing, {'log ' if op['log'] else ''}{op['variable']} promedio de estaciones"
     else:
-        s = leer_electricidad(op.pop("ruta", RUTA_ELECTRICIDAD), op.pop("cache", CACHE_ELECTRICIDAD))
+        s = carga_agregada(op.pop("ruta", RUTA_ELECTRICIDAD), op.pop("cache", CACHE_ELECTRICIDAD))
         X, u, tau, inc = curvas_electricidad(s, op["frecuencia"], op["log"])
         desc = (f"Electricidad, {'log ' if op['log'] else ''}MW de {len(s.attrs['clientes'])} "
                 f"clientes, {op['frecuencia']}")

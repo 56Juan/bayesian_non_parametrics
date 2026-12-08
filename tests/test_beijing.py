@@ -2,7 +2,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from model_times_series_fd.datos import curvas_beijing, leer_beijing
+from model_times_series_fd.analisis import curvas_beijing
+from model_times_series_fd.datos import leer_beijing
 
 
 def _escribir(ruta, estacion, valores):

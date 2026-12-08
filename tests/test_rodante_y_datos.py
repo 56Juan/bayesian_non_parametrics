@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from model_times_series_fd.datos import curvas_por_unidad
+from model_times_series_fd.analisis import curvas_por_unidad
 from model_times_series_fd.pipelines.rodante import pronostico_rodante, tabla_rodante
 
 TAU = np.linspace(0, 1, 12)

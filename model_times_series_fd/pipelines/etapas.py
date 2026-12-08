@@ -1,7 +1,7 @@
 """Etapas comunes de los notebooks por metodología FAR.
 
 Cada notebook: 1 parámetros (`guardar_configuracion`), 2 datos y partición
-(`datos.conjuntos`), 3 base y representación (`comparar_bases`, `representar`),
+(`analisis.conjuntos`), 3 base y representación (`comparar_bases`, `representar`),
 4 entrenamiento (en el notebook, con su método; aquí `estacionalidad_semanal`) y
 5 evaluación (`evaluar_modelos`, `resumen_por_horizonte`, `pruebas_dm`,
 `resumen_principal`, `ljung_box_residuos`). Todo lo que se estima usa sólo las filas < i_ini.
