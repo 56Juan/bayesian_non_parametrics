@@ -51,9 +51,8 @@ otra carpeta y hay que reinstalar desde la raíz de esta.
 
 Los datos no se versionan (`data/raw/*/` está en `.gitignore`). `datos.RUTA_BTC` espera
 `data/raw/cripto_binance/BTCUSDT_5m_20200101_20260831.csv`; `RUTA_BEIJING`, los 12 archivos
-`PRSA_Data_*.csv` de `data/raw/beijing_prsa/` (UCI 501); y `RUTA_ELECTRICIDAD`,
-`data/raw/uci_electricity/LD2011_2014.txt` (UCI 321). La primera lectura de electricidad guarda la serie
-agregada en `data/processed/electricidad_activos_15min.npz` (1 MB).
+`PRSA_Data_*.csv` de `data/raw/beijing_prsa/` (UCI 501); y `RAW_BEIJING_QUOTSOFT`, los archivos
+diarios `beijing_all_AAAAMMDD.csv` de `data/raw/beijing_quotsoft/` (quotsoft.net).
 
 ---
 
@@ -93,7 +92,7 @@ model_times_series_fd/
 ├── bases/                 BaseBSpline, BaseFourier, BaseFPCA, Suavizador, elegir_K   (splinets, wavelets: vacías)
 ├── fit/                   metricas (las 10 métricas, evaluar, evaluar_ventanas), pruebas (diebold_mariano, ljung_box)
 ├── utils/quadrature.py    pesos_trapezoidales, pesos_normalizados, Dominio, como_dominio
-├── datos/                 binance, beijing, electricidad; conjuntos (cargar_conjunto, revisar_curvas)
+├── datos/                 auxiliar (descarga) y uso (lectura): binance, beijing (UCI), quotsoft
 ├── pipelines/             etapas (notebooks por método), corrida, rodante, experimento, pronostico, fgarch, far_fgarch
 └── graphics/              etapas (notebooks por método), far (experimento rodante), fgarch (FAR + FGARCH)
 ```
@@ -780,12 +779,8 @@ calendario, duplicados, valores no finitos y días incompletos.
 |---|---|---|---|---|
 | `"btc"` | BTCUSDT `log_vol` a 1 h, día UTC; los intervalos sin velas (piso de `log_vol`) se interpolan en $\tau$ | 24 | 2435 | 1827 / 608, corte 2025-01-01 |
 | `"beijing"` | log PM2.5 horario, promedio de las 12 estaciones | 24 | 1461 | 1096 / 365, corte 2016-03-01 |
-| `"electricidad"` | log MW de los 159 clientes activos en 2012–2014 | 24 | 1096 | 731 / 365, corte 2014-01-01 |
 
-En electricidad (`datos/electricidad.py`) el sello del archivo marca el fin de cada cuarto de hora; se
-suman los clientes con datos antes de 2012 y hasta el 2014-12-31, y se corrige el cambio de hora, que
-el archivo trae sin ajustar: en marzo, cuatro cuartos casi en cero se interpolan; en octubre, cuatro
-cuartos con dos horas sumadas se dividen por dos. Las opciones de `CONJUNTOS` (curva, frecuencia,
+Las opciones de `CONJUNTOS` (curva, frecuencia,
 corte, ...) se reemplazan con `**opciones`.
 
 `datos.leer_velas()` lee las velas de 5 minutos (índice UTC) y las lleva a un calendario completo: los
@@ -926,9 +921,7 @@ Los tests (`python -m pytest tests -q`) comprueban, entre otras cosas:
   pérdidas, la estacionalidad semanal y la alineación de `evaluar_modelos` cuadran con el cálculo a
   mano; Diebold–Mariano con $h=1$ es la fórmula HLN y separa dos pronósticos con distinta pérdida;
   Ljung–Box distingue ruido de un AR. `resumen_principal` toma la mejor gemela de la prueba y su
-  Diebold–Mariano. Con los datos: 159 clientes y seis cambios de hora en
-  electricidad (las curvas coinciden con las de los experimentos exploratorios), y las particiones y
-  tamaños de los tres conjuntos.
+  Diebold–Mariano. Con los datos: las particiones y tamaños de los conjuntos.
 
 **Tabla 4.1 del paper.** Mismo proceso generador que la sec. 4 del paper ($\delta=0.01$,
 $\alpha=\beta=12\,t(1-t)\,s(1-s)$, innovaciones con $\mathrm{Cov}(\varepsilon(t),\varepsilon(s))=2^{-200\lvert t-s\rvert}$

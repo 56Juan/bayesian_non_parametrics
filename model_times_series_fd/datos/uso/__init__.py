@@ -2,6 +2,6 @@
 
 from .beijing import leer_beijing
 from .binance import leer_velas
-from .electricidad import leer_electricidad
+from .quotsoft import leer_beijing_quotsoft
 
-__all__ = ["leer_beijing", "leer_electricidad", "leer_velas"]
+__all__ = ["leer_beijing", "leer_beijing_quotsoft", "leer_velas"]

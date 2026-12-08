@@ -2,8 +2,6 @@
 
 * Beijing (UCI 501): zip que trae otro zip con los 12 PRSA_Data_*.csv; se dejan planos en
   `RAW_BEIJING`.
-* Electricidad (UCI 321): zip con LD2011_2014.txt (~710 MB descomprimido) en
-  `RAW_ELECTRICIDAD`.
 """
 
 from __future__ import annotations
@@ -14,13 +12,11 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-from ..rutas import RAW_BEIJING, RAW_ELECTRICIDAD
+from ..rutas import RAW_BEIJING
 
-__all__ = ["URL_BEIJING", "URL_ELECTRICIDAD", "descargar_uci", "descargar_beijing",
-           "descargar_electricidad"]
+__all__ = ["URL_BEIJING", "descargar_uci", "descargar_beijing"]
 
 URL_BEIJING = "https://archive.ics.uci.edu/static/public/501/beijing+multi+site+air+quality+data.zip"
-URL_ELECTRICIDAD = "https://archive.ics.uci.edu/static/public/321/electricityloaddiagrams20112014.zip"
 
 
 def _extraer(datos: bytes, destino: Path, patron: str) -> list[Path]:
@@ -61,6 +57,3 @@ def descargar_uci(url: str, destino, patron: str = "*", guardar_zip: bool = True
 def descargar_beijing(destino=RAW_BEIJING) -> list[Path]:
     return descargar_uci(URL_BEIJING, destino, "PRSA_Data_*.csv", guardar_zip=False)
 
-
-def descargar_electricidad(destino=RAW_ELECTRICIDAD) -> list[Path]:
-    return descargar_uci(URL_ELECTRICIDAD, destino, "LD2011_2014.txt")

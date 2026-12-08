@@ -2,9 +2,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from model_times_series_fd.analisis import (CACHE_ELECTRICIDAD, carga_agregada, cargar_conjunto,
-                                            corregir_cambio_hora, particion, revisar_curvas)
-from model_times_series_fd.datos import RUTA_BEIJING, RUTA_BTC, RUTA_ELECTRICIDAD
+from model_times_series_fd.analisis import (cargar_conjunto, corregir_cambio_hora, particion,
+                                            revisar_curvas)
+from model_times_series_fd.datos import RUTA_BEIJING, RUTA_BTC
 
 
 def test_particion():
@@ -29,18 +29,6 @@ def test_cambio_de_hora_sintetico():
     s["2013-03-30 01:00":"2013-03-30 01:15"] = 0.0           # dos cuartos: no es cambio de hora
     c, cambios = corregir_cambio_hora(s)
     assert list(cambios.tipo) == ["hueco"] and c["2013-03-31"].isna().sum() == 4
-
-
-@pytest.mark.skipif(not (RUTA_ELECTRICIDAD.exists() or CACHE_ELECTRICIDAD.exists()),
-                    reason="faltan los datos de electricidad")
-def test_electricidad():
-    s = carga_agregada()
-    assert len(s.attrs["clientes"]) == 159
-    _, cambios = corregir_cambio_hora(s)
-    assert (cambios.tipo == "hueco").sum() == 3 and (cambios.tipo == "doble").sum() == 3
-    c = cargar_conjunto("electricidad")
-    assert c.X.shape == (1096, 24) and c.i_ini == 731 and c.incompleto.sum() == 3
-    assert np.isfinite(c.X).all()
 
 
 @pytest.mark.skipif(not RUTA_BEIJING.exists(), reason="faltan los datos de Beijing")
