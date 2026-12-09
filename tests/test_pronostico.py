@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from model_times_series_fd.models.far.far_bosq import FARBosq
-from model_times_series_fd.pipelines.pronostico import alinear, pronostico_modelo, referencias
+from model_times_series_fd.pipelines.pronostico import alinear, pronostico_modelo
 
 TAU = np.linspace(0, 1, 24)
 
@@ -22,7 +22,6 @@ def test_alineacion_por_dia_objetivo():
         pred, _, _ = pronostico_modelo(Oraculo(), X, i_ini, h)
         objetivo = np.arange(i_ini, n)
         assert np.array_equal(pred[:, 0], objetivo - h)    # origen = dia objetivo - h
-        assert np.array_equal(referencias(X, i_ini, h)["persistencia"][:, 0], objetivo - h)
 
 
 def test_con_modelos_reales_y_sin_futuro():

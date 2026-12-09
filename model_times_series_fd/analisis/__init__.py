@@ -2,7 +2,7 @@
 
 from .conjuntos import CONJUNTOS, Conjunto, cargar_conjunto, particion, revisar_curvas
 from .descriptivo import (dias_menos_observaciones, distribucion, faltantes_por_periodo, huecos,
-                          marcar_atipicos, observaciones_por_dia, resumen_atipicos,
+                          observaciones_por_dia, resumen_atipicos,
                           resumen_faltantes, resumen_por_dia)
 from .grilla import a_curvas, a_reloj_local
 from .imputacion import fraccion_faltante, imputar_pchip, imputar_vecinos
@@ -12,6 +12,6 @@ from .transformaciones import logaritmo
 __all__ = ["CONJUNTOS", "Conjunto", "a_curvas", "a_reloj_local", "cargar_conjunto",
            "columnas_activas", "dias_menos_observaciones", "distribucion",
            "faltantes_por_periodo", "fraccion_faltante", "huecos", "imputar_pchip",
-           "imputar_vecinos", "logaritmo", "marcar_atipicos", "observaciones_por_dia",
+           "imputar_vecinos", "logaritmo", "observaciones_por_dia",
            "particion", "resumen_atipicos", "resumen_faltantes", "resumen_por_dia",
            "revisar_curvas", "seleccionar"]

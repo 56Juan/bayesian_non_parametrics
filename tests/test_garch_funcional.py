@@ -1,7 +1,6 @@
 import warnings
 
 import numpy as np
-import pandas as pd
 import pytest
 from scipy.linalg import solve_triangular
 
@@ -389,59 +388,3 @@ def test_base_con_signos_deja_la_varianza_positiva():
 def test_ljung_box_ruido():
     x = np.random.default_rng(1).standard_normal(2000)
     assert ljung_box(x, 10)[1] > 0.01
-
-
-def test_pipeline_far_fgarch():
-    import pandas as pd
-    from model_times_series_fd.fit.metricas import METRICAS_A, METRICAS_B
-    from model_times_series_fd.pipelines.fgarch import evaluar_far_fgarch
-    rng = np.random.default_rng(0)
-    tau = np.linspace(0, 1, 16)
-    Y = np.cumsum(rng.standard_normal((300, 16)), 1) * 0.1
-    u = pd.date_range("2020-01-01", periods=300, freq="D", tz="UTC")
-    r = evaluar_far_fgarch(Y, u, tau, "2020-09-01", candidatos=(4,))
-    tab = r["tabla"]
-    assert len(tab) == 3 * 4 * 2 and r["n_prueba"] == 300 - r["n_ent"]
-    assert set(METRICAS_A + METRICAS_B) <= set(tab.columns)
-    # Bloque A depende solo de la media
-    assert tab.groupby("media")["rmse_f"].nunique().eq(1).all()
-
-
-def test_pipeline_elegir_M_dos_criterios(caso):
-    from model_times_series_fd.pipelines.fgarch import elegir_M
-    _, Y = caso
-    Y_ent = Y[:1500]
-    M, tabla = elegir_M(Y_ent, TAU, (2, 3, 4, 5), criterio="varianza", varianza=0.9, base="fpca")
-    acum = np.array([tabla[k] for k in sorted(tabla)])
-    assert np.all(np.diff(acum) >= 0) and M == min(int(np.searchsorted(acum, 0.9 - 1e-12)) + 1, 5)
-    M2, tabla2 = elegir_M(Y_ent, TAU, (2, 3, 4), base="fpca")           # prediccion (QLIKE)
-    assert M2 in (2, 3, 4) and M2 == min(tabla2, key=tabla2.get)
-    M3, _ = elegir_M(Y_ent, TAU, (3, 4), base="bspline")
-    assert M3 in (3, 4)
-    with pytest.raises(ValueError):
-        elegir_M(Y_ent, TAU, (3,), criterio="varianza", base="bspline")
-    with pytest.raises(ValueError):
-        elegir_M(Y_ent, TAU, (3,), criterio="otro")
-
-
-@pytest.mark.parametrize("base", ["bspline", "fpca"])
-def test_pipeline_evaluar_fgarch_con_cada_base(caso, base):
-    from model_times_series_fd.pipelines.fgarch import evaluar_fgarch
-    _, Y = caso
-    Y = Y[:1000]
-    u = pd.date_range("2020-01-01", periods=len(Y), freq="D", tz="UTC")
-    r = evaluar_fgarch(Y, u, TAU, u[800], horizontes=(1,), candidatos=(2, 3), base=base)
-    nombre = [n for n in r["modelos"] if n.startswith("fgarch")][0]
-    assert r["base"] == base and r["modelos"][nombre].M == r["M"]
-    dg = r["diag"][nombre]
-    assert dg["convergio"] and np.isfinite(dg["lyapunov"]) and 0.0 <= dg["frac_piso"] <= 1.0
-    if base == "bspline":                                 # con FPCA sobre ruido rugoso D_n es casi plana
-        assert dg["lyapunov"] < 0
-    assert np.isfinite(r["tabla"].qlike).all()
-
-
-def test_elegir_M_fourier_por_defecto(caso):
-    from model_times_series_fd.pipelines.fgarch import CANDIDATOS_M, elegir_M
-    _, Y = caso
-    M, tabla = elegir_M(Y[:600], TAU, base="fourier")
-    assert set(tabla) <= set(CANDIDATOS_M["fourier"]) and M % 2 == 1

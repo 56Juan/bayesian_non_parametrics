@@ -193,7 +193,7 @@ def test_rrr_ridge_reproduce_el_estimador_anterior(datos, k, alpha, rezagos):
 
 def test_llamadas_anteriores_siguen_funcionando(datos):
     ent = datos[0][:1000]
-    ko = FactoresPredictivos(TAU, 2, 1e-2)                 # como pipelines/fgarch y experimento
+    ko = FactoresPredictivos(TAU, 2, 1e-2)
     assert ko.estimador == "kargin_onatski" and ko.escala_alpha == "traza"
     ko.ajustar(ent)
     assert ko.direcciones_.shape == (2, G)

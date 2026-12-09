@@ -1,4 +1,4 @@
-"""Pronosticos alineados por dia objetivo y referencias simples.
+"""Pronosticos alineados por dia objetivo.
 
 Convencion: X (n, G) es la serie completa en orden temporal; la prueba son las filas
 i_ini..n-1. El pronostico del dia j a horizonte h usa solo las filas < j - h + 1,
@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import numpy as np
 
-__all__ = ["alinear", "pronostico_modelo", "referencias"]
+__all__ = ["alinear", "pronostico_modelo"]
 
 
 def alinear(n: int, i_ini: int, h: int, m: int = 1) -> slice:
@@ -33,13 +33,3 @@ def pronostico_modelo(modelo, X, i_ini: int, h: int = 1, modo: str = "iterado",
     if pred.shape[0] != X.shape[0] - i_ini:
         raise RuntimeError("Desalineacion entre pronosticos y dias de prueba.")
     return pred, li, ls
-
-
-def referencias(X, i_ini: int, h: int = 1, mu_ent=None) -> dict:
-    """Media de entrenamiento, curva cero y persistencia (curva del origen j - h)."""
-    X = np.asarray(X, dtype=float)
-    n = X.shape[0] - i_ini
-    mu = X[:i_ini].mean(axis=0) if mu_ent is None else np.asarray(mu_ent)
-    return {"media": np.tile(mu, (n, 1)),
-            "cero": np.zeros((n, X.shape[1])),
-            "persistencia": X[i_ini - h:X.shape[0] - h].copy()}

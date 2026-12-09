@@ -92,19 +92,17 @@ model_times_series_fd/
 ├── fit/                   metricas (las 10 métricas, evaluar, evaluar_ventanas), pruebas (diebold_mariano, ljung_box)
 ├── utils/quadrature.py    pesos_trapezoidales, pesos_normalizados, Dominio, como_dominio
 ├── datos/                 auxiliar (descarga) y uso (lectura): binance, quotsoft, coordinador
-├── pipelines/             etapas (notebooks por método), rodante, pronostico, fgarch, far_fgarch
+├── pipelines/             etapas (notebooks por método), pronostico
 └── graphics/              descriptivo (notebook 00), etapas, bosq, ko y cca (notebooks por método)
 ```
 
 Los ejemplos de abajo se pueden correr en orden; todos parten de este bloque:
 
 ```python
-from model_times_series_fd.datos import leer_velas, curvas_por_unidad
-from model_times_series_fd.pipelines.fgarch import n_entrenamiento
+from model_times_series_fd.analisis import cargar_conjunto
 
-velas = leer_velas()                                                     # BTCUSDT 5 min, UTC
-X, unidades, tau, incompleto = curvas_por_unidad(velas, "1D", "5min", "log_apertura")   # (días, 288)
-n_ent = n_entrenamiento(unidades, "2025-01-01")                          # días antes del corte
+c = cargar_conjunto("btc")                    # curvas de data/processed (notebook 00), (días, 288)
+X, unidades, tau, n_ent = c.X, c.unidades, c.tau, c.i_ini
 X_ent = X[:n_ent]
 ```
 
@@ -237,8 +235,7 @@ componentes (ver [resultados con BTC](#resultados-de-referencia-con-btc)).
 
 `seleccion_` guarda la tabla de la elección: `errores` ($\lbrace k:\mathrm{RMSE}_F\rbrace$) en modo
 predicción y `varianza_acumulada` en modo varianza. Sin `p` ni `criterio`, las clases usan
-`"varianza"`; los pipelines (`ajustar_far_fgarch`, `evaluar_far_fgarch`)
-usan `"prediccion"` y lo exponen como `criterio_far`.
+`"varianza"`.
 
 ```python
 FAR1Bosq(tau, p=3)                                             # "fijo"
@@ -539,17 +536,6 @@ Con una base con signos, $\sigma^2=\phi^\top s$ puede salir $\le0$ donde $\Phi\l
 `piso_` ($10^{-8}$ veces la media de $y^2$) se llevan a ese piso, y `frac_piso_` cuenta qué fracción
 de los puntos $(t,\tau)$ de entrenamiento quedó ahí.
 
-### Elección de M
-
-`pipelines.fgarch.elegir_M(Y_ent, tau, candidatos=(4, 6, 8), frac_val=0.2, base="bspline",
-criterio="prediccion")`:
-
-- `"prediccion"` (por defecto): cada candidato se ajusta con el primer `1 - frac_val` del
-  entrenamiento (la base FPCA, si la hay, sale de ese tramo), se filtra el resto y se mide el QLIKE de
-  la varianza a un paso; gana el menor. Los $M$ que no se pueden ajustar se saltan.
-- `"varianza"` (sólo con `base="fpca"`): el menor $M$ cuyas autofunciones de $\hat D_n$ explican
-  `varianza` (0.9) de la variabilidad de $y^2$, con tope `max(candidatos)`.
-
 ### Filtrado, pronóstico y bandas
 
 Tras el ajuste quedan fijos los parámetros y los cuantiles de $\hat\varepsilon=y/\hat\sigma$ (los
@@ -627,54 +613,6 @@ S2x = mx.pronostico_varianza(Y, 1, Z=V)
 
 ---
 
-## Media y varianza juntas
-
-`pipelines.far_fgarch.ajustar_far_fgarch(Y, unidades, tau, corte, ...)` encadena los dos modelos a un
-paso:
-
-1. Entrenamiento son las unidades antes de `corte` (una fecha, con o sin zona horaria); prueba, el
-   resto.
-2. FAR(1) de Bosq con $k$ elegido en el entrenamiento (`criterio_far`: `"prediccion"`, con candidatos
-   $1,\dots,$`p_max`, o `"varianza"`, con `varianza_far`). Queda fijo.
-3. Residuos $e_t=Y_t-\hat Y_{t\mid t-1}$. Con los de entrenamiento se elige $M$ (`criterio_M`) y se
-   ajustan el FGARCH y las referencias (homocedástica, EWMA 0.94 y escalar).
-4. El filtro de varianza avanza con parámetros fijos e información hasta $t$.
-5. La banda de $Y_{t+1}$ es $\hat Y_{t+1\mid t}+\hat\sigma_{t+1\mid t}(\tau)$ por los cuantiles de
-   $\hat\varepsilon$, puntual y simultánea.
-
-Opciones: `p_max=8`, `candidatos=(4, 6, 8)`, `nivel=0.95`, `criterio_far`, `varianza_far=0.95`,
-`base` (`"bspline"`, `"fourier"` o `"fpca"`), `criterio_M`, `varianza_M=0.9`, y las que pasan tal
-cual a `FGARCH11`: `estimador`, `inicio`, `intercepto` y `maxiter`. Devuelve un dict con `far`,
-`varianzas`, `tabla` (las 10 métricas más QLIKE, por varianza y banda), `diag` (p, M, persistencia,
-exponentes de Lyapunov, `frac_piso` y Ljung–Box de $e^2$ y $\hat\varepsilon^2$), `tabla_p`, `tabla_M`,
-`E`, `eps`, `s2` y `bandas`: todo lo necesario para graficar el ajuste.
-
-`pipelines.fgarch` trae dos evaluaciones más:
-
-- `evaluar_far_fgarch`: medias {cero, FAR de Bosq, FAR de KO} × varianzas {homocedástica, EWMA,
-  escalar, FGARCH} × bandas {puntual, simultánea}, con las 10 métricas.
-- `evaluar_fgarch`: sólo la varianza (media cero), en varios horizontes (`horizontes=(1, 5)`) y con
-  o sin exógena `Z`. La tabla trae QLIKE, RMSE de la varianza, PICP puntual y simultánea, MPIW,
-  Winkler y el p-valor de Ljung–Box de $\hat\varepsilon^2$.
-
-```python
-from model_times_series_fd.pipelines.far_fgarch import ajustar_far_fgarch
-from model_times_series_fd.pipelines.fgarch import evaluar_far_fgarch, evaluar_fgarch
-
-res = ajustar_far_fgarch(Y, unidades, tau, "2025-01-01")           # FAR por predicción, B-splines, MCO
-res["diag"]
-res["tabla"].query("banda == 'puntual'")[["varianza", "picp", "mpiw", "winkler", "qlike"]]
-
-ajustar_far_fgarch(Y, unidades, tau, "2025-01-01", criterio_far="varianza", varianza_far=0.95)
-ajustar_far_fgarch(Y, unidades, tau, "2025-01-01", base="fpca", criterio_M="varianza")
-ajustar_far_fgarch(Y, unidades, tau, "2025-01-01", estimador="qml")
-
-evaluar_far_fgarch(Y, unidades, tau, "2025-01-01")["tabla"]
-evaluar_fgarch(Y, unidades, tau, "2025-01-01", Z=V, horizontes=(1, 5))["tabla"]
-```
-
----
-
 ## Evaluación
 
 ### Métricas
@@ -748,11 +686,7 @@ en la prueba (un rival conservador, porque se elige mirando la prueba) y Diebold
 | Pipeline | Qué hace |
 |---|---|
 | `etapas` | las etapas de los notebooks por método: `comparar_bases` (error de reconstrucción contra $K$), `representar` ($K$ por GCV o varianza con el entrenamiento), `estacionalidad_semanal`, `evaluar_modelos` (todos los modelos ya ajustados, por $h$, modo y banda, con ventanas móviles y pérdidas diarias), `unir_evaluaciones`, `resumen_por_horizonte`, `pruebas_dm`, `resumen_principal`, `ljung_box_residuos`, `guardar_configuracion` |
-| `rodante.pronostico_rodante`, `rodante.tabla_rodante` | en cada origen reajusta con las últimas `ventana` curvas y pronostica $t+1,\dots,t+H$; `fabrica` acepta cualquier modelo con la interfaz del FAR |
-| `fgarch.evaluar_fgarch` | varianza con media cero, varios horizontes, con o sin exógena |
-| `fgarch.evaluar_far_fgarch` | medias × varianzas × bandas, con las 10 métricas |
-| `far_fgarch.ajustar_far_fgarch` | FAR + FGARCH a un paso, con todo lo que piden los gráficos |
-| `pronostico.alinear`, `pronostico_modelo`, `referencias` | alinean los pronósticos por día objetivo y arman las referencias |
+| `pronostico.alinear`, `pronostico_modelo` | alinean los pronósticos por día objetivo |
 
 ---
 
@@ -920,8 +854,8 @@ versión corta (10 repeticiones, $n=600$).
 ## Resultados de referencia con BTC
 
 Retornos de 5 minutos de BTCUSDT por día UTC ($G=288$, en puntos base), corte 2025-01-01: 1827 días
-de entrenamiento y 608 de prueba, pronóstico a un paso. Es la llamada
-`ajustar_far_fgarch(Y, unidades, tau, "2025-01-01")` de arriba, con sus defectos, más sus variantes.
+de entrenamiento y 608 de prueba, pronóstico a un paso. Salió del pipeline
+`ajustar_far_fgarch`, ya eliminado, con sus defectos y sus variantes.
 Banda puntual al 95 %.
 
 | Varianza del residuo del FAR | $M$ | PICP | MPIW | Winkler | QLIKE | persistencia | Lyapunov producto | Lyapunov HS |
@@ -959,7 +893,7 @@ Banda puntual al 95 %.
   identificado: distintos arranques o reinicios dan parámetros distintos con pronósticos de varianza
   muy parecidos.
 - **$\sigma^2\approx0$.** Con algunos $M$, los mínimos cuadrados dejan la varianza casi nula en algún
-  tramo de $\tau$ y el QLIKE de validación se dispara; `elegir_M` descarta esos candidatos.
+  tramo de $\tau$ y el QLIKE de validación se dispara; `elegir_M` (ya eliminado) descartaba esos candidatos.
 - **Base FPCA con datos rugosos.** Con colas pesadas la covarianza de $y^2$ es casi plana y la base de
   autofunciones de $\hat D_n$ produce ajustes no estacionarios; el aviso de Lyapunov lo detecta y por
   eso la base por defecto es B-splines.

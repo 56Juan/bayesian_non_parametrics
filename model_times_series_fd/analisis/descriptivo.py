@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 
 __all__ = ["dias_menos_observaciones", "distribucion", "faltantes_por_periodo", "huecos",
-           "marcar_atipicos", "observaciones_por_dia", "resumen_atipicos", "resumen_faltantes",
+           "observaciones_por_dia", "resumen_atipicos", "resumen_faltantes",
            "resumen_por_dia"]
 
 CUANTILES = (0.01, 0.05, 0.25, 0.5, 0.75, 0.95, 0.99)
@@ -110,17 +110,6 @@ def _limites(D: pd.DataFrame, metodo: str, umbral: float | None) -> tuple[pd.Ser
         escala = 1.4826 * (D - med).abs().median()
         return med - k * escala, med + k * escala
     raise ValueError("metodo debe ser 'iqr' o 'mad'.")
-
-
-def marcar_atipicos(df: pd.DataFrame, metodo: str = "iqr", umbral: float | None = None) -> pd.DataFrame:
-    """Máscara fecha × columna de valores fuera de los límites de cada columna.
-
-    "iqr": fuera de [Q1 − k·IQR, Q3 + k·IQR], k = 1.5 por defecto.
-    "mad": |x − mediana| > k·1.4826·MAD, k = 3.5 por defecto.
-    NA nunca es atípico."""
-    D = _numericas(df)
-    inf, sup = _limites(D, metodo, umbral)
-    return D.lt(inf, axis=1) | D.gt(sup, axis=1)
 
 
 def resumen_atipicos(df: pd.DataFrame, metodo: str = "iqr", umbral: float | None = None) -> pd.DataFrame:
