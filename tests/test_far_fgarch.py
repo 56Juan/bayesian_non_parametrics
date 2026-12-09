@@ -1,12 +1,8 @@
-import matplotlib
-
-matplotlib.use("Agg")
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from model_times_series_fd.graphics import fgarch as graf
 from model_times_series_fd.pipelines.far_fgarch import ajustar_far_fgarch
 from model_times_series_fd.pipelines.fgarch import n_entrenamiento
 
@@ -40,15 +36,6 @@ def test_sin_look_ahead_y_salidas():
     np.testing.assert_allclose(mv.varianza_en_muestra(r["E"][:150])[-1], s2[149])
 
 
-def test_graficos_corren():
-    Y, u, tau = _datos()
-    r = ajustar_far_fgarch(Y, u, tau, u[200], candidatos=(4,))
-    for f in (graf.autofunciones_far, graf.parametros_fgarch, graf.volatilidad_en_el_tiempo,
-              graf.perfiles_de_volatilidad, graf.dias_con_banda, graf.acf_cuadrados, graf.metricas_varianza):
-        f(r)
-    matplotlib.pyplot.close("all")
-
-
 def test_dos_modos_del_far_en_el_pipeline():
     Y, u, tau = _datos()
     rp = ajustar_far_fgarch(Y, u, tau, u[200], p_max=5, candidatos=(3,), criterio_far="prediccion")
@@ -76,8 +63,6 @@ def test_base_fpca_del_fgarch_en_el_pipeline_sin_look_ahead():
     Y2[r["n_ent"]:] *= 3.0                                # la base sale solo del entrenamiento
     fg2 = ajustar_far_fgarch(Y2, u, tau, u[200], **kw)["varianzas"]["fgarch"]
     np.testing.assert_allclose(fg.Phi, fg2.Phi)
-    graf.parametros_fgarch(r)
-    matplotlib.pyplot.close("all")
 
 
 def test_estimador_qml_disponible_en_el_pipeline():

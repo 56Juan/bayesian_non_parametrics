@@ -13,7 +13,7 @@ import pandas as pd
 from ..utils.quadrature import pesos_normalizados
 
 __all__ = ["curvas_y_nivel", "error_por_K", "nucleo", "metricas_por_horizonte",
-           "pronostico_en_secuencia", "metrica_en_ventanas", "perdida_acumulada", "error_por_tau"]
+           "pronostico_en_secuencia", "metrica_en_ventanas", "perdida_acumulada"]
 
 
 def curvas_y_nivel(X, tau, unidades, i_ini: int, incompleto=None, n_muestra: int = 40,
@@ -143,18 +143,4 @@ def perdida_acumulada(ev: dict, modelo: str, rivales, unidades, h: int = 1, modo
     ax.axhline(0, c="k", lw=0.6)
     ax.set_title(f"pérdida acumulada de {modelo} ({modo}) menos la del rival, h={h}; < 0 gana {modelo}")
     ax.legend(fontsize=8, ncol=4)
-    return ax
-
-
-def error_por_tau(ev: dict, modelos, tau, h: int = 1, modo: str = "iterado", ax=None):
-    """RMSE en cada punto τ de la grilla, sobre los días de prueba."""
-    obs = ev["obs"]
-    ax = ax or plt.subplots(figsize=(8, 3.6))[1]
-    for nom in modelos:
-        clave = (nom, h, modo, "puntual")
-        if clave not in ev["pronosticos"]:
-            clave = (nom, h, "iterado", "puntual")
-        ax.plot(tau, np.sqrt(((obs - ev["pronosticos"][clave][0]) ** 2).mean(axis=0)), lw=1.2, label=nom)
-    ax.set(xlabel="τ", ylabel="RMSE", title=f"error por τ en la prueba, h={h}")
-    ax.legend(fontsize=8, ncol=2)
     return ax

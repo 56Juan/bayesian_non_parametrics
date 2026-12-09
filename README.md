@@ -50,8 +50,7 @@ tesis vive en su propia carpeta: si un notebook importa código viejo, el `pip i
 otra carpeta y hay que reinstalar desde la raíz de esta.
 
 Los datos no se versionan (`data/raw/*/` está en `.gitignore`). `datos.RUTA_BTC` espera
-`data/raw/cripto_binance/BTCUSDT_5m_20200101_20260831.csv`; `RUTA_BEIJING`, los 12 archivos
-`PRSA_Data_*.csv` de `data/raw/beijing_prsa/` (UCI 501); y `RAW_BEIJING_QUOTSOFT`, los archivos
+`data/raw/cripto_binance/BTCUSDT_5m_20200101_20260831.csv`; `RAW_BEIJING_QUOTSOFT`, los archivos
 diarios `beijing_all_AAAAMMDD.csv` de `data/raw/beijing_quotsoft/` (quotsoft.net).
 
 ---
@@ -92,9 +91,9 @@ model_times_series_fd/
 ├── bases/                 BaseBSpline, BaseFourier, BaseFPCA, Suavizador, elegir_K   (splinets, wavelets: vacías)
 ├── fit/                   metricas (las 10 métricas, evaluar, evaluar_ventanas), pruebas (diebold_mariano, ljung_box)
 ├── utils/quadrature.py    pesos_trapezoidales, pesos_normalizados, Dominio, como_dominio
-├── datos/                 auxiliar (descarga) y uso (lectura): binance, beijing (UCI), quotsoft
-├── pipelines/             etapas (notebooks por método), corrida, rodante, experimento, pronostico, fgarch, far_fgarch
-└── graphics/              etapas (notebooks por método), far (experimento rodante), fgarch (FAR + FGARCH)
+├── datos/                 auxiliar (descarga) y uso (lectura): binance, quotsoft, coordinador
+├── pipelines/             etapas (notebooks por método), rodante, pronostico, fgarch, far_fgarch
+└── graphics/              descriptivo (notebook 00), etapas, bosq, ko y cca (notebooks por método)
 ```
 
 Los ejemplos de abajo se pueden correr en orden; todos parten de este bloque:
@@ -238,8 +237,8 @@ componentes (ver [resultados con BTC](#resultados-de-referencia-con-btc)).
 
 `seleccion_` guarda la tabla de la elección: `errores` ($\lbrace k:\mathrm{RMSE}_F\rbrace$) en modo
 predicción y `varianza_acumulada` en modo varianza. Sin `p` ni `criterio`, las clases usan
-`"varianza"`; los pipelines (`ajustar_far_fgarch`, `evaluar_far_fgarch`, `experimento.Configuracion`)
-usan `"prediccion"` y lo exponen como `criterio_far` o `criterio`.
+`"varianza"`; los pipelines (`ajustar_far_fgarch`, `evaluar_far_fgarch`)
+usan `"prediccion"` y lo exponen como `criterio_far`.
 
 ```python
 FAR1Bosq(tau, p=3)                                             # "fijo"
@@ -277,7 +276,7 @@ de la compañera, y `predecir(X)` devuelve una fila por origen con historia comp
 `(n - m + 1, G)`. Con `rezagos=1` coincide con `FAR1Bosq(..., metodo="mco")`.
 
 `seleccionar_far_p(X, tau, p_max, varianzas=(0.90, 0.95, 0.99))` elige juntos los rezagos y la
-proporción de varianza por validación hacia adelante; lo usa `pipelines.corrida.ajustar_far`.
+proporción de varianza por validación hacia adelante.
 
 ```python
 from model_times_series_fd.models.far.far_bosq import FARp
@@ -648,7 +647,7 @@ Opciones: `p_max=8`, `candidatos=(4, 6, 8)`, `nivel=0.95`, `criterio_far`, `vari
 cual a `FGARCH11`: `estimador`, `inicio`, `intercepto` y `maxiter`. Devuelve un dict con `far`,
 `varianzas`, `tabla` (las 10 métricas más QLIKE, por varianza y banda), `diag` (p, M, persistencia,
 exponentes de Lyapunov, `frac_piso` y Ljung–Box de $e^2$ y $\hat\varepsilon^2$), `tabla_p`, `tabla_M`,
-`E`, `eps`, `s2` y `bandas`: todo lo que piden los gráficos de `graphics.fgarch`.
+`E`, `eps`, `s2` y `bandas`: todo lo necesario para graficar el ajuste.
 
 `pipelines.fgarch` trae dos evaluaciones más:
 
@@ -749,22 +748,11 @@ en la prueba (un rival conservador, porque se elige mirando la prueba) y Diebold
 | Pipeline | Qué hace |
 |---|---|
 | `etapas` | las etapas de los notebooks por método: `comparar_bases` (error de reconstrucción contra $K$), `representar` ($K$ por GCV o varianza con el entrenamiento), `estacionalidad_semanal`, `evaluar_modelos` (todos los modelos ya ajustados, por $h$, modo y banda, con ventanas móviles y pérdidas diarias), `unir_evaluaciones`, `resumen_por_horizonte`, `pruebas_dm`, `resumen_principal`, `ljung_box_residuos`, `guardar_configuracion` |
-| `corrida.ajustar_far`, `corrida.evaluar_corrida` | un ajuste con todo el entrenamiento: `FARp` con rezagos y proporción de varianza elegidos en validación; evalúa el FAR iterado y directo, con banda puntual y simultánea, contra media, cero y persistencia |
 | `rodante.pronostico_rodante`, `rodante.tabla_rodante` | en cada origen reajusta con las últimas `ventana` curvas y pronostica $t+1,\dots,t+H$; `fabrica` acepta cualquier modelo con la interfaz del FAR |
-| `experimento.Configuracion`, `ejecutar`, `resumen` | experimento rodante configurable: fechas, ventana, `metodo` (`"bosq"` o `"ko"`), curva, suavizado opcional y `criterio` / `varianza` del FAR. Los hiperparámetros se eligen en la primera ventana y quedan fijos |
 | `fgarch.evaluar_fgarch` | varianza con media cero, varios horizontes, con o sin exógena |
 | `fgarch.evaluar_far_fgarch` | medias × varianzas × bandas, con las 10 métricas |
 | `far_fgarch.ajustar_far_fgarch` | FAR + FGARCH a un paso, con todo lo que piden los gráficos |
 | `pronostico.alinear`, `pronostico_modelo`, `referencias` | alinean los pronósticos por día objetivo y arman las referencias |
-
-```python
-from model_times_series_fd.pipelines.experimento import Configuracion, ejecutar, resumen
-
-cfg = Configuracion(inicio="2024-01-01", fin="2024-12-31", ventana=200, metodo="bosq",
-                    curva="log_apertura", criterio="prediccion")
-res_rod = ejecutar(velas, cfg)
-resumen(res_rod)
-```
 
 ---
 
@@ -836,35 +824,17 @@ evaluar(X[n_ent:], far_w.predecir(X[n_ent - 1:-1]), dom)
 
 - `graphics.etapas` sirve a los notebooks por método: `curvas_y_nivel`, `error_por_K`, `nucleo`
   (mapa de $\psi(\tau,s)$) y, con el dict de `evaluar_modelos`, `metricas_por_horizonte`,
-  `pronostico_en_secuencia`, `metrica_en_ventanas`, `perdida_acumulada` y `error_por_tau`. Con
+  `pronostico_en_secuencia`, `metrica_en_ventanas` y `perdida_acumulada`. Con
   `ponderar=True`, `nucleo` dibuja $\psi(\tau,s)\,w(s)/\bar w$, el peso de $X(s)$ en el pronóstico.
   En KO y la CCA ese peso es suave, y $\psi$ sale doble en las columnas de los bordes de $s$, donde
   el peso trapezoidal es la mitad.
-- `graphics.far` recibe el dict de `experimento.ejecutar`: `linea_de_tiempo`, `dia_pronosticado`,
-  `pronostico_en_secuencia`, `error_relativo_diario`, `diagnostico_reajustes`,
-  `cobertura_por_ventana` y `resumen_visual`.
-- `graphics.fgarch` recibe el dict de `ajustar_far_fgarch`: `autofunciones_far`, `parametros_fgarch`
-  ($\hat\omega$, $\hat\alpha$, $\hat\beta$), `volatilidad_en_el_tiempo`, `perfiles_de_volatilidad`,
-  `dias_con_banda`, `acf_cuadrados` y `metricas_varianza`.
-
-```python
-import matplotlib.pyplot as plt
-from model_times_series_fd.graphics import fgarch as gf
-
-gf.parametros_fgarch(res)
-gf.dias_con_banda(res, dias=5)
-gf.metricas_varianza(res)
-plt.show()
-```
 
 | Notebook | Contenido |
 |---|---|
-| `notebooks/01_FAR/01_FAR1_Bosq_BTC.ipynb` | FAR(1) de Bosq en experimento rodante sobre BTC; resultados en `reports/01_FAR1_Bosq_BTC/` |
-| `notebooks/01_FAR/02_FAR1_KO_BTC.ipynb` | lo mismo con factores predictivos |
-| `notebooks/02_FGARCH/03_FAR_FGARCH_BTC.ipynb` | FAR + FGARCH sobre los retornos de 5 min, entrenamiento antes de `CORTE` |
-| `notebooks/03_FAR_por_metodo/05_FAR_Bosq.ipynb` | Bosq (`FAR1Bosq` por predicción y por varianza, `FARp` con rezagos {1, 7}) en los tres conjuntos |
-| `notebooks/03_FAR_por_metodo/06_FAR_KO.ipynb` | factores predictivos de Kargin y Onatski, rezagos {1} y {1, 7}, en los tres conjuntos |
-| `notebooks/03_FAR_por_metodo/07_FAR_CCA.ipynb` | CCA funcional, rezagos {1} y {1, 7}, en los tres conjuntos |
+| `notebooks/FAR_por_metodo/00_tratamiento_datos.ipynb` | lectura, descriptivo, selección, imputación y exportación de las curvas a `data/processed/` |
+| `notebooks/FAR_por_metodo/01_FAR_Bosq.ipynb` | Bosq (FPCA truncada, rezagos {1} y {1, 7}) en los tres conjuntos |
+| `notebooks/FAR_por_metodo/02_FAR_KO.ipynb` | factores predictivos de Kargin y Onatski, rezagos {1} y {1, 7}, en los tres conjuntos |
+| `notebooks/FAR_por_metodo/03_FAR_CCA.ipynb` | CCA funcional, rezagos {1} y {1, 7}, en los tres conjuntos |
 
 Los notebooks por método comparten estructura: **0** imports; **1** parámetros en una sola celda,
 guardados en `artefact/reales/<NN>_<nombre>/config.json`; **2** datos y partición (`cargar_conjunto`,

@@ -3,7 +3,5 @@
 from .binance import descargar_velas
 from .coordinador import descargar_demanda_chile
 from .quotsoft import descargar_beijing_quotsoft
-from .uci import descargar_beijing, descargar_uci
 
-__all__ = ["descargar_velas", "descargar_demanda_chile", "descargar_beijing", "descargar_beijing_quotsoft",
-           "descargar_uci"]
+__all__ = ["descargar_velas", "descargar_demanda_chile", "descargar_beijing_quotsoft"]
