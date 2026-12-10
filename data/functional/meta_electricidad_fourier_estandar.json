@@ -1,0 +1,184 @@
+{
+  "serie": "electricidad",
+  "base": "fourier",
+  "variante": "estandar",
+  "paquete": "fda 6.3.0",
+  "hiperparametros": {
+    "periodo": 1
+  },
+  "G": 24,
+  "K": 15,
+  "criterio": "gcv_entrenamiento",
+  "tabla_criterio": [
+    {
+      "K": 1,
+      "gcv": 631513.823472209
+    },
+    {
+      "K": 3,
+      "gcv": 156885.015293752
+    },
+    {
+      "K": 5,
+      "gcv": 35553.424257836
+    },
+    {
+      "K": 7,
+      "gcv": 24512.8774932048
+    },
+    {
+      "K": 9,
+      "gcv": 14700.6889400909
+    },
+    {
+      "K": 11,
+      "gcv": 12708.0107721278
+    },
+    {
+      "K": 13,
+      "gcv": 10543.6860590702
+    },
+    {
+      "K": 15,
+      "gcv": 10205.0921829489
+    },
+    {
+      "K": 17,
+      "gcv": 11164.288349437
+    },
+    {
+      "K": 19,
+      "gcv": 14219.8308765346
+    },
+    {
+      "K": 21,
+      "gcv": 21308.4966871199
+    },
+    {
+      "K": 23,
+      "gcv": 62508.9124976673
+    }
+  ],
+  "i_ini": 2443,
+  "n_entrenamiento": 2443,
+  "fecha_primer_dia_prueba": "2024-09-09",
+  "errores": {
+    "l2_ent": 37.882596112558,
+    "linf_medio_ent": 94.5366732174487,
+    "linf_max_ent": 450.298240742562,
+    "l2_pru": 51.3661862001354,
+    "linf_medio_pru": 126.557437413447,
+    "linf_max_pru": 398.942635335054,
+    "gcv": 10205.0921829489
+  },
+  "ortonormal_en_grilla": false,
+  "max_desviacion_gram_identidad": 0.079848534945122,
+  "umbral_soporte": 1e-10,
+  "soporte": [
+    {
+      "nombre": "const",
+      "tau_ini": 0.0416666666666667,
+      "tau_fin": 1,
+      "n_puntos": 24,
+      "contiguo": true
+    },
+    {
+      "nombre": "cos1",
+      "tau_ini": 0.0416666666666667,
+      "tau_fin": 1,
+      "n_puntos": 22,
+      "contiguo": false
+    },
+    {
+      "nombre": "sin1",
+      "tau_ini": 0.0833333333333333,
+      "tau_fin": 1,
+      "n_puntos": 22,
+      "contiguo": false
+    },
+    {
+      "nombre": "cos2",
+      "tau_ini": 0.0416666666666667,
+      "tau_fin": 1,
+      "n_puntos": 20,
+      "contiguo": false
+    },
+    {
+      "nombre": "sin2",
+      "tau_ini": 0.0833333333333333,
+      "tau_fin": 1,
+      "n_puntos": 20,
+      "contiguo": false
+    },
+    {
+      "nombre": "cos3",
+      "tau_ini": 0.0416666666666667,
+      "tau_fin": 1,
+      "n_puntos": 18,
+      "contiguo": false
+    },
+    {
+      "nombre": "sin3",
+      "tau_ini": 0.0833333333333333,
+      "tau_fin": 1,
+      "n_puntos": 18,
+      "contiguo": false
+    },
+    {
+      "nombre": "cos4",
+      "tau_ini": 0.0416666666666667,
+      "tau_fin": 1,
+      "n_puntos": 24,
+      "contiguo": true
+    },
+    {
+      "nombre": "sin4",
+      "tau_ini": 0.0833333333333333,
+      "tau_fin": 1,
+      "n_puntos": 16,
+      "contiguo": false
+    },
+    {
+      "nombre": "cos5",
+      "tau_ini": 0.0416666666666667,
+      "tau_fin": 1,
+      "n_puntos": 22,
+      "contiguo": false
+    },
+    {
+      "nombre": "sin5",
+      "tau_ini": 0.0833333333333333,
+      "tau_fin": 1,
+      "n_puntos": 22,
+      "contiguo": false
+    },
+    {
+      "nombre": "cos6",
+      "tau_ini": 0.0416666666666667,
+      "tau_fin": 0.958333333333333,
+      "n_puntos": 12,
+      "contiguo": false
+    },
+    {
+      "nombre": "sin6",
+      "tau_ini": 0.0833333333333333,
+      "tau_fin": 1,
+      "n_puntos": 12,
+      "contiguo": false
+    },
+    {
+      "nombre": "cos7",
+      "tau_ini": 0.0416666666666667,
+      "tau_fin": 1,
+      "n_puntos": 22,
+      "contiguo": false
+    },
+    {
+      "nombre": "sin7",
+      "tau_ini": 0.0833333333333333,
+      "tau_fin": 1,
+      "n_puntos": 22,
+      "contiguo": false
+    }
+  ]
+}

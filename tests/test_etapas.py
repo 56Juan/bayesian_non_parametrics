@@ -4,12 +4,12 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from model_times_series_fd.bases.fpca import BaseFPCA
 from model_times_series_fd.fit.pruebas import diebold_mariano, ljung_box
 from model_times_series_fd.models.far.far_ko import FactoresPredictivos
 from model_times_series_fd.models.gemelas import (Ingenuo, Media, T1Nivel, T2UltimoValor, T3PorPunto,
                                                   seleccionar_gemelas)
-from model_times_series_fd.pipelines.etapas import (comparar_bases, estacionalidad_semanal,
+from model_times_series_fd.pipelines.etapas import (comparar_bases, construir_base,
+                                                    estacionalidad_semanal, nivel_wavelet,
                                                     evaluar_modelos, guardar_configuracion,
                                                     ljung_box_residuos, pruebas_dm, representar,
                                                     resumen_por_horizonte, resumen_principal,
@@ -33,19 +33,11 @@ def far1(T=400, phi=0.6, semilla=0):
 
 # ---------------------------------------------------------------- bases
 
-def test_fpca_reconstruye_con_rango_completo_y_es_ortonormal():
-    X = far1(60)
-    b = BaseFPCA(DOM, G).ajustar(X)
-    assert np.allclose(b.suavizar(X), X, atol=1e-8)
-    V = b.V_
-    assert np.allclose(V.T @ (V * DOM.w[:, None]), np.eye(G), atol=1e-8)
-    assert np.all(np.diff(b.proporcion_varianza()) >= -1e-12)
-
-
 def test_comparar_bases_error_baja_con_K_y_salta_invalidos():
     X = far1(80)
-    t = comparar_bases(X[:60], DOM, [3, 4, 5, 6, 8, 12], X_eval=X[60:])
-    assert set(t.base) == {"bspline", "fourier", "fpca"}
+    t = comparar_bases(X[:60], DOM, [3, 4, 5, 6, 8, 12], bases=("bspline", "fourier"),
+                       X_eval=X[60:])
+    assert set(t.base) == {"bspline", "fourier"}
     assert set(t[t.base == "fourier"].K) == {3, 5}                 # Fourier sólo impar
     assert set(t[t.base == "bspline"].K) == {4, 5, 6, 8, 12}       # B-spline cúbico: K >= 4
     for _, s in t.groupby("base"):
@@ -60,9 +52,30 @@ def test_representar_elige_K_solo_con_entrenamiento():
     Ys, info2 = representar(Y, DOM, 80, "bspline")
     assert info["K"] == info2["K"]
     assert np.allclose(Xs[:80], Ys[:80])
-    Xf, inf = representar(X, DOM, 80, "fpca", varianza=0.9)
-    assert inf["criterio"][inf["K"]] >= 0.9 and (inf["K"] == 1 or inf["criterio"][inf["K"] - 1] < 0.9)
     assert representar(X, DOM, 80, None)[1]["K"] is None
+
+
+def test_construir_base_nuevas_y_K_invalidos():
+    assert construir_base("splinet", DOM, 8, metodo="bilateral", periodica=True).K == 8
+    assert construir_base("tramos", DOM, 6).K == 6
+    with pytest.raises(ValueError):
+        construir_base("tramos", DOM, 5)                     # 5 no divide a G
+    J = nivel_wavelet(G)
+    assert G % 2**J == 0 and (J == 5 or G % 2 ** (J + 1))
+    with pytest.raises(ValueError):
+        construir_base("wavelet", DOM, 5, familia="d4")      # fuera de los cortes de nivel
+
+
+def test_representar_bases_nuevas_con_opciones():
+    X = far1(120)
+    for base, op in [("splinet", {"metodo": "splinet"}), ("wavelet", {"familia": "haar"}),
+                     ("tramos", {})]:
+        Xs, info = representar(X, DOM, 80, base, opciones=op)
+        assert Xs.shape == X.shape and info["opciones"] == op
+        assert info["K"] in info["criterio"]
+    t = comparar_bases(X[:80], DOM, range(1, G + 1), bases=("wavelet", "tramos"),
+                       opciones={"wavelet": {"familia": "d4"}})
+    assert set(t.base) == {"wavelet", "tramos"}
 
 
 # ---------------------------------------------------------------- gemelas

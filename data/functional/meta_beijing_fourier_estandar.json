@@ -1,0 +1,156 @@
+{
+  "serie": "beijing",
+  "base": "fourier",
+  "variante": "estandar",
+  "paquete": "fda 6.3.0",
+  "hiperparametros": {
+    "periodo": 1
+  },
+  "G": 24,
+  "K": 11,
+  "criterio": "gcv_entrenamiento",
+  "tabla_criterio": [
+    {
+      "K": 1,
+      "gcv": 426.625858750872
+    },
+    {
+      "K": 3,
+      "gcv": 162.925854860556
+    },
+    {
+      "K": 5,
+      "gcv": 107.580418081341
+    },
+    {
+      "K": 7,
+      "gcv": 79.905234675921
+    },
+    {
+      "K": 9,
+      "gcv": 71.1706279046614
+    },
+    {
+      "K": 11,
+      "gcv": 67.6960857460927
+    },
+    {
+      "K": 13,
+      "gcv": 70.5823051386485
+    },
+    {
+      "K": 15,
+      "gcv": 80.909714813419
+    },
+    {
+      "K": 17,
+      "gcv": 98.6540306975308
+    },
+    {
+      "K": 19,
+      "gcv": 137.058464023023
+    },
+    {
+      "K": 21,
+      "gcv": 236.104339293969
+    },
+    {
+      "K": 23,
+      "gcv": 718.309382722597
+    }
+  ],
+  "i_ini": 2610,
+  "n_entrenamiento": 2610,
+  "fecha_primer_dia_prueba": "2025-02-23",
+  "errores": {
+    "l2_ent": 4.45670501633059,
+    "linf_medio_ent": 11.1951324908837,
+    "linf_max_ent": 133.736152333101,
+    "l2_pru": 2.9551434589498,
+    "linf_medio_pru": 8.16362751600936,
+    "linf_max_pru": 74.9842008496927,
+    "gcv": 67.6960857460927
+  },
+  "ortonormal_en_grilla": false,
+  "max_desviacion_gram_identidad": 0.079848534945122,
+  "umbral_soporte": 1e-10,
+  "soporte": [
+    {
+      "nombre": "const",
+      "tau_ini": 0.0416666666666667,
+      "tau_fin": 1,
+      "n_puntos": 24,
+      "contiguo": true
+    },
+    {
+      "nombre": "cos1",
+      "tau_ini": 0.0416666666666667,
+      "tau_fin": 1,
+      "n_puntos": 22,
+      "contiguo": false
+    },
+    {
+      "nombre": "sin1",
+      "tau_ini": 0.0833333333333333,
+      "tau_fin": 1,
+      "n_puntos": 22,
+      "contiguo": false
+    },
+    {
+      "nombre": "cos2",
+      "tau_ini": 0.0416666666666667,
+      "tau_fin": 1,
+      "n_puntos": 20,
+      "contiguo": false
+    },
+    {
+      "nombre": "sin2",
+      "tau_ini": 0.0833333333333333,
+      "tau_fin": 1,
+      "n_puntos": 20,
+      "contiguo": false
+    },
+    {
+      "nombre": "cos3",
+      "tau_ini": 0.0416666666666667,
+      "tau_fin": 1,
+      "n_puntos": 18,
+      "contiguo": false
+    },
+    {
+      "nombre": "sin3",
+      "tau_ini": 0.0833333333333333,
+      "tau_fin": 1,
+      "n_puntos": 18,
+      "contiguo": false
+    },
+    {
+      "nombre": "cos4",
+      "tau_ini": 0.0416666666666667,
+      "tau_fin": 1,
+      "n_puntos": 24,
+      "contiguo": true
+    },
+    {
+      "nombre": "sin4",
+      "tau_ini": 0.0833333333333333,
+      "tau_fin": 1,
+      "n_puntos": 16,
+      "contiguo": false
+    },
+    {
+      "nombre": "cos5",
+      "tau_ini": 0.0416666666666667,
+      "tau_fin": 1,
+      "n_puntos": 22,
+      "contiguo": false
+    },
+    {
+      "nombre": "sin5",
+      "tau_ini": 0.0833333333333333,
+      "tau_fin": 1,
+      "n_puntos": 22,
+      "contiguo": false
+    }
+  ]
+}

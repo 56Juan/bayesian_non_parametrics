@@ -17,19 +17,21 @@ import pandas as pd
 
 from ..bases.bsplines import BaseBSpline
 from ..bases.fourier import BaseFourier
-from ..bases.fpca import BaseFPCA
+from ..bases.splinets import BaseSplinet
+from ..bases.tramos import BaseTramos
+from ..bases.wavelets import BaseWavelet
 from ..bases.suavizado import elegir_K
 from ..fit.metricas import evaluar, evaluar_ventanas
 from ..fit.pruebas import diebold_mariano, ljung_box
 from ..utils.quadrature import como_dominio
 from .pronostico import pronostico_modelo
 
-__all__ = ["guardar_configuracion", "construir_base", "comparar_bases", "representar",
-           "estacionalidad_semanal", "evaluar_modelos", "unir_evaluaciones",
+__all__ = ["guardar_configuracion", "nivel_wavelet", "construir_base", "comparar_bases",
+           "representar", "estacionalidad_semanal", "evaluar_modelos", "unir_evaluaciones",
            "resumen_por_horizonte", "pruebas_dm", "resumen_principal",
            "ljung_box_residuos"]
 
-BASES = ("bspline", "fourier", "fpca")
+BASES = ("bspline", "fourier", "splinet", "wavelet", "tramos")
 
 
 # ---------------------------------------------------------------- 1. parámetros
@@ -58,27 +60,50 @@ def guardar_configuracion(cfg: dict, ruta) -> Path:
 
 # ---------------------------------------------------------------- 3. base
 
-def construir_base(base: str, tau, K: int, X_ent=None, pesos_tau=None):
-    """Suavizador de `base` con K funciones; la FPCA se ajusta con `X_ent`."""
+def nivel_wavelet(G: int) -> int:
+    """Mayor J <= 5 con G divisible por 2^J (la transformada periódica es ortogonal)."""
+    J = 0
+    while J < 5 and G % 2 ** (J + 1) == 0:
+        J += 1
+    return J
+
+
+def construir_base(base: str, tau, K: int, pesos_tau=None, **opciones):
+    """Suavizador de `base` con K funciones; K inválido para la base da ValueError.
+
+    Opciones: splinet `metodo` ("splinet", "gram_schmidt", "bilateral"), `periodica`, `borde`
+    ("extendido", "cero"); wavelet `familia` ("la8", "d4", "haar", "c6", ...), `nivel`
+    (por defecto `nivel_wavelet(G)`); tramos: K debe dividir a G.
+    """
     dom = como_dominio(tau, pesos_tau)
+    G = dom.tau.size
     if base == "bspline":
-        return BaseBSpline(dom, K)
+        return BaseBSpline(dom, K, **opciones)
     if base == "fourier":
         return BaseFourier(dom, K)
-    if base == "fpca":
-        if X_ent is None:
-            raise ValueError("La FPCA necesita las curvas de entrenamiento.")
-        return BaseFPCA(dom, K).ajustar(X_ent)
+    if base == "splinet":
+        return BaseSplinet(dom, K=K, **opciones)
+    if base == "wavelet":
+        familia = opciones.get("familia", "la8")
+        return BaseWavelet(dom, familia, opciones.get("nivel", nivel_wavelet(G)), K=K)
+    if base == "tramos":
+        if K < 1 or G % K:
+            raise ValueError(f"K = {K} debe dividir a G = {G}.")
+        return BaseTramos(dom, G // K)
     raise ValueError(f"base debe ser una de {BASES}; recibido {base!r}.")
 
 
-def comparar_bases(X_ent, tau, Ks, bases=BASES, X_eval=None, pesos_tau=None) -> pd.DataFrame:
+def comparar_bases(X_ent, tau, Ks, bases=BASES, X_eval=None, pesos_tau=None,
+                   opciones: dict | None = None) -> pd.DataFrame:
     """Error de reconstrucción según K: L2 (raíz del promedio de ||x - x̂||²), L∞ medio y
-    máximo, más el GCV (B-splines, Fourier) o la varianza explicada (FPCA).
+    máximo, más el GCV.
 
-    Las bases y la FPCA salen de `X_ent`; el error se mide en `X_eval` (por defecto X_ent).
-    Los K inválidos para una base (Fourier par, B-spline con K < 4) se saltan.
+    El GCV sale de `X_ent`; el error se mide en `X_eval` (por defecto X_ent).
+    Los K inválidos para una base (Fourier par, B-spline con K < 4, wavelet fuera de los
+    cortes de nivel, tramos que no dividen a G) se saltan. `opciones`: {base: opciones de
+    `construir_base`}.
     """
+    opciones = opciones or {}
     dom = como_dominio(tau, pesos_tau)
     X_ent = np.asarray(X_ent, dtype=float)
     X_eval = X_ent if X_eval is None else np.asarray(X_eval, dtype=float)
@@ -86,43 +111,35 @@ def comparar_bases(X_ent, tau, Ks, bases=BASES, X_eval=None, pesos_tau=None) -> 
     for base in bases:
         for K in Ks:
             try:
-                b = construir_base(base, dom, int(K), X_ent)
+                b = construir_base(base, dom, int(K), **opciones.get(base, {}))
             except ValueError:
                 continue
             R = np.abs(X_eval - b.suavizar(X_eval))
             fila = {"base": base, "K": int(K),
                     "error_l2": float(np.sqrt(np.mean(R**2 @ dom.w))),
                     "error_linf_medio": float(R.max(axis=1).mean()),
-                    "error_linf_max": float(R.max())}
-            if base == "fpca":
-                fila["varianza_explicada"] = float(b.proporcion_varianza()[int(K) - 1])
-            else:
-                fila["gcv"] = b.gcv(X_ent)
+                    "error_linf_max": float(R.max()), "gcv": b.gcv(X_ent)}
             filas.append(fila)
     return pd.DataFrame(filas)
 
 
 def representar(X, tau, i_ini: int, base: str | None = "bspline", K: int | None = None,
-                candidatos=None, varianza: float = 0.99, pesos_tau=None):
-    """(X representada, info). K se elige con las filas < i_ini: GCV en B-splines y Fourier
-    (candidatos por defecto hasta G // 2), varianza explicada >= `varianza` en FPCA.
-    Cada curva se proyecta con sus propios puntos; base=None deja X como está."""
+                candidatos=None, pesos_tau=None, opciones: dict | None = None):
+    """(X representada, info). K fijo, o el de menor GCV con las filas < i_ini entre
+    `candidatos` (por defecto 1..G // 2; los inválidos para la base se saltan). `opciones` va a
+    `construir_base`. Cada curva se proyecta con sus propios puntos; base=None deja X como está."""
     X = np.asarray(X, dtype=float)
     if base is None:
         return X.copy(), {"base": None, "K": None}
     dom = como_dominio(tau, pesos_tau)
     X_ent, G = X[:i_ini], X.shape[1]
     tabla = None
-    if K is None and base == "fpca":
-        prop = BaseFPCA(dom, 1).ajustar(X_ent).proporcion_varianza()
-        K = int(np.searchsorted(prop, varianza - 1e-12) + 1)
-        tabla = {k + 1: float(v) for k, v in enumerate(prop)}
-    elif K is None:
-        if candidatos is None:
-            candidatos = range(4, G // 2 + 1) if base == "bspline" else range(3, G // 2 + 1, 2)
-        K, tabla = elegir_K(X_ent, lambda k: construir_base(base, dom, k), candidatos)
-    b = construir_base(base, dom, int(K), X_ent)
-    return b.suavizar(X), {"base": base, "K": int(K), "criterio": tabla,
+    opciones = opciones or {}
+    if K is None:
+        candidatos = range(1, G // 2 + 1) if candidatos is None else candidatos
+        K, tabla = elegir_K(X_ent, lambda k: construir_base(base, dom, k, **opciones), candidatos)
+    b = construir_base(base, dom, int(K), **opciones)
+    return b.suavizar(X), {"base": base, "opciones": opciones, "K": int(K), "criterio": tabla,
                            "error_l2_entrenamiento": b.error_l2(X_ent), "suavizador": b}
 
 

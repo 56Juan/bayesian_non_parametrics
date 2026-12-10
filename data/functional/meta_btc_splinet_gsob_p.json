@@ -1,0 +1,423 @@
+{
+  "serie": "btc",
+  "base": "splinet",
+  "variante": "gsob_p",
+  "paquete": "Splinets 1.5.1",
+  "hiperparametros": {
+    "tipo": "gsob",
+    "periodica": true,
+    "grado": 3,
+    "borde": "periodica",
+    "coordenada": "s = (tau - tau_1) / P, P = (tau_G - tau_1) G / (G - 1)",
+    "nudos": [0, 0.0208333333333333, 0.0416666666666667, 0.0625, 0.0833333333333333, 0.104166666666667, 0.125, 0.145833333333333, 0.166666666666667, 0.1875, 0.208333333333333, 0.229166666666667, 0.25, 0.270833333333333, 0.291666666666667, 0.3125, 0.333333333333333, 0.354166666666667, 0.375, 0.395833333333333, 0.416666666666667, 0.4375, 0.458333333333333, 0.479166666666667, 0.5, 0.520833333333333, 0.541666666666667, 0.5625, 0.583333333333333, 0.604166666666667, 0.625, 0.645833333333333, 0.666666666666667, 0.6875, 0.708333333333333, 0.729166666666667, 0.75, 0.770833333333333, 0.791666666666667, 0.8125, 0.833333333333333, 0.854166666666667, 0.875, 0.895833333333333, 0.916666666666667, 0.9375, 0.958333333333333, 0.979166666666667, 1],
+    "n_intervalos_red": 48,
+    "red_diadica": true,
+    "nota": "gsob periodica de Splinets no es ortonormal (banda)"
+  },
+  "G": 288,
+  "K": 48,
+  "criterio": "gcv_entrenamiento",
+  "tabla_criterio": [
+    {
+      "K": 6,
+      "gcv": 0.377790994505325
+    },
+    {
+      "K": 9,
+      "gcv": 0.346287578380936
+    },
+    {
+      "K": 12,
+      "gcv": 0.326187310660525
+    },
+    {
+      "K": 18,
+      "gcv": 0.304776731089892
+    },
+    {
+      "K": 24,
+      "gcv": 0.291462619640353
+    },
+    {
+      "K": 36,
+      "gcv": 0.278253801154511
+    },
+    {
+      "K": 48,
+      "gcv": 0.272990318007459
+    },
+    {
+      "K": 72,
+      "gcv": 0.273996805652878
+    },
+    {
+      "K": 96,
+      "gcv": 0.288783850486833
+    },
+    {
+      "K": 144,
+      "gcv": 0.349791358846092
+    },
+    {
+      "K": 192,
+      "gcv": 0.489945816543634
+    },
+    {
+      "K": 288,
+      "gcv": null
+    }
+  ],
+  "i_ini": 999,
+  "n_entrenamiento": 999,
+  "fecha_primer_dia_prueba": "2025-12-25",
+  "errores": {
+    "l2_ent": 0.435403961543073,
+    "linf_medio_ent": 1.54808839060986,
+    "linf_max_ent": 2.83571769927408,
+    "l2_pru": 0.527094799654524,
+    "linf_medio_pru": 1.85714581825381,
+    "linf_max_pru": 3.10883061508228,
+    "gcv": 0.272990318007459
+  },
+  "ortonormal_en_grilla": false,
+  "max_desviacion_gram_identidad": 0.555821924977661,
+  "umbral_soporte": 1e-10,
+  "soporte": [
+    {
+      "nombre": "gsob_001",
+      "tau_ini": 0.00694444444444444,
+      "tau_fin": 0.0833333333333333,
+      "n_puntos": 23,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_002",
+      "tau_ini": 0.00694444444444444,
+      "tau_fin": 0.104166666666667,
+      "n_puntos": 29,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_003",
+      "tau_ini": 0.00694444444444444,
+      "tau_fin": 0.125,
+      "n_puntos": 35,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_004",
+      "tau_ini": 0.00694444444444444,
+      "tau_fin": 0.145833333333333,
+      "n_puntos": 41,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_005",
+      "tau_ini": 0.00694444444444444,
+      "tau_fin": 0.166666666666667,
+      "n_puntos": 47,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_006",
+      "tau_ini": 0.00694444444444444,
+      "tau_fin": 0.1875,
+      "n_puntos": 53,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_007",
+      "tau_ini": 0.00694444444444444,
+      "tau_fin": 0.208333333333333,
+      "n_puntos": 59,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_008",
+      "tau_ini": 0.00694444444444444,
+      "tau_fin": 0.229166666666667,
+      "n_puntos": 65,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_009",
+      "tau_ini": 0.00694444444444444,
+      "tau_fin": 0.25,
+      "n_puntos": 71,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_010",
+      "tau_ini": 0.00694444444444444,
+      "tau_fin": 0.270833333333333,
+      "n_puntos": 77,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_011",
+      "tau_ini": 0.00694444444444444,
+      "tau_fin": 0.291666666666667,
+      "n_puntos": 83,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_012",
+      "tau_ini": 0.00694444444444444,
+      "tau_fin": 0.3125,
+      "n_puntos": 89,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_013",
+      "tau_ini": 0.00694444444444444,
+      "tau_fin": 0.333333333333333,
+      "n_puntos": 95,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_014",
+      "tau_ini": 0.00694444444444444,
+      "tau_fin": 0.354166666666667,
+      "n_puntos": 101,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_015",
+      "tau_ini": 0.00694444444444444,
+      "tau_fin": 0.375,
+      "n_puntos": 107,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_016",
+      "tau_ini": 0.00694444444444444,
+      "tau_fin": 0.395833333333333,
+      "n_puntos": 113,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_017",
+      "tau_ini": 0.00694444444444444,
+      "tau_fin": 0.416666666666667,
+      "n_puntos": 119,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_018",
+      "tau_ini": 0.00694444444444444,
+      "tau_fin": 0.4375,
+      "n_puntos": 125,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_019",
+      "tau_ini": 0.00694444444444444,
+      "tau_fin": 0.458333333333333,
+      "n_puntos": 131,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_020",
+      "tau_ini": 0.00694444444444444,
+      "tau_fin": 0.479166666666667,
+      "n_puntos": 137,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_021",
+      "tau_ini": 0.00694444444444444,
+      "tau_fin": 0.5,
+      "n_puntos": 143,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_022",
+      "tau_ini": 0.00694444444444444,
+      "tau_fin": 0.520833333333333,
+      "n_puntos": 149,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_023",
+      "tau_ini": 0.00694444444444444,
+      "tau_fin": 0.541666666666667,
+      "n_puntos": 155,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_024",
+      "tau_ini": 0.00694444444444444,
+      "tau_fin": 0.5625,
+      "n_puntos": 161,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_025",
+      "tau_ini": 0.00694444444444444,
+      "tau_fin": 0.583333333333333,
+      "n_puntos": 167,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_026",
+      "tau_ini": 0.00694444444444444,
+      "tau_fin": 0.604166666666667,
+      "n_puntos": 173,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_027",
+      "tau_ini": 0.00694444444444444,
+      "tau_fin": 0.625,
+      "n_puntos": 179,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_028",
+      "tau_ini": 0.00694444444444444,
+      "tau_fin": 0.645833333333333,
+      "n_puntos": 185,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_029",
+      "tau_ini": 0.00694444444444444,
+      "tau_fin": 0.666666666666667,
+      "n_puntos": 191,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_030",
+      "tau_ini": 0.00694444444444444,
+      "tau_fin": 0.6875,
+      "n_puntos": 197,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_031",
+      "tau_ini": 0.0104166666666667,
+      "tau_fin": 0.708333333333333,
+      "n_puntos": 202,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_032",
+      "tau_ini": 0.0104166666666667,
+      "tau_fin": 0.729166666666667,
+      "n_puntos": 208,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_033",
+      "tau_ini": 0.0104166666666667,
+      "tau_fin": 0.75,
+      "n_puntos": 214,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_034",
+      "tau_ini": 0.0138888888888889,
+      "tau_fin": 0.770833333333333,
+      "n_puntos": 219,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_035",
+      "tau_ini": 0.0138888888888889,
+      "tau_fin": 0.791666666666667,
+      "n_puntos": 225,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_036",
+      "tau_ini": 0.0173611111111111,
+      "tau_fin": 0.8125,
+      "n_puntos": 229,
+      "contiguo": false
+    },
+    {
+      "nombre": "gsob_037",
+      "tau_ini": 0.0208333333333333,
+      "tau_fin": 0.833333333333333,
+      "n_puntos": 234,
+      "contiguo": false
+    },
+    {
+      "nombre": "gsob_038",
+      "tau_ini": 0.0243055555555556,
+      "tau_fin": 0.854166666666667,
+      "n_puntos": 239,
+      "contiguo": false
+    },
+    {
+      "nombre": "gsob_039",
+      "tau_ini": 0.0277777777777778,
+      "tau_fin": 0.875,
+      "n_puntos": 244,
+      "contiguo": false
+    },
+    {
+      "nombre": "gsob_040",
+      "tau_ini": 0.0347222222222222,
+      "tau_fin": 0.895833333333333,
+      "n_puntos": 245,
+      "contiguo": false
+    },
+    {
+      "nombre": "gsob_041",
+      "tau_ini": 0.0590277777777778,
+      "tau_fin": 0.916666666666667,
+      "n_puntos": 244,
+      "contiguo": false
+    },
+    {
+      "nombre": "gsob_042",
+      "tau_ini": 0.0798611111111111,
+      "tau_fin": 0.9375,
+      "n_puntos": 244,
+      "contiguo": false
+    },
+    {
+      "nombre": "gsob_043",
+      "tau_ini": 0.100694444444444,
+      "tau_fin": 0.958333333333333,
+      "n_puntos": 244,
+      "contiguo": false
+    },
+    {
+      "nombre": "gsob_044",
+      "tau_ini": 0.121527777777778,
+      "tau_fin": 0.979166666666667,
+      "n_puntos": 244,
+      "contiguo": false
+    },
+    {
+      "nombre": "gsob_045",
+      "tau_ini": 0.142361111111111,
+      "tau_fin": 1,
+      "n_puntos": 244,
+      "contiguo": false
+    },
+    {
+      "nombre": "gsob_046",
+      "tau_ini": 0.00347222222222222,
+      "tau_fin": 1,
+      "n_puntos": 244,
+      "contiguo": false
+    },
+    {
+      "nombre": "gsob_047",
+      "tau_ini": 0.00347222222222222,
+      "tau_fin": 1,
+      "n_puntos": 244,
+      "contiguo": false
+    },
+    {
+      "nombre": "gsob_048",
+      "tau_ini": 0.00347222222222222,
+      "tau_fin": 1,
+      "n_puntos": 244,
+      "contiguo": false
+    }
+  ]
+}

@@ -1,3 +1,6 @@
+
+
+
 """Suavizado por minimos cuadrados en una base, con la metrica L2 de la cuadratura.
 
 Cada curva se ajusta por separado: c = argmin ||x - Phi c||^2_w, con w los pesos de

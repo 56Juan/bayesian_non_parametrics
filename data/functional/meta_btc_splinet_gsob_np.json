@@ -1,0 +1,541 @@
+{
+  "serie": "btc",
+  "base": "splinet",
+  "variante": "gsob_np",
+  "paquete": "Splinets 1.5.1",
+  "hiperparametros": {
+    "tipo": "gsob",
+    "periodica": false,
+    "grado": 3,
+    "borde": "extendida",
+    "coordenada": "s = (tau - tau_1) / (tau_G - tau_1)",
+    "nudos": [-0.0526315789473684, -0.0350877192982456, -0.0175438596491228, 0, 0.0175438596491228, 0.0350877192982456, 0.0526315789473684, 0.0701754385964912, 0.087719298245614, 0.105263157894737, 0.12280701754386, 0.140350877192982, 0.157894736842105, 0.175438596491228, 0.192982456140351, 0.210526315789474, 0.228070175438596, 0.245614035087719, 0.263157894736842, 0.280701754385965, 0.298245614035088, 0.315789473684211, 0.333333333333333, 0.350877192982456, 0.368421052631579, 0.385964912280702, 0.403508771929825, 0.421052631578947, 0.43859649122807, 0.456140350877193, 0.473684210526316, 0.491228070175439, 0.508771929824561, 0.526315789473684, 0.543859649122807, 0.56140350877193, 0.578947368421053, 0.596491228070175, 0.614035087719298, 0.631578947368421, 0.649122807017544, 0.666666666666667, 0.684210526315789, 0.701754385964912, 0.719298245614035, 0.736842105263158, 0.754385964912281, 0.771929824561403, 0.789473684210526, 0.807017543859649, 0.824561403508772, 0.842105263157895, 0.859649122807018, 0.87719298245614, 0.894736842105263, 0.912280701754386, 0.929824561403509, 0.947368421052632, 0.964912280701754, 0.982456140350877, 1, 1.01754385964912, 1.03508771929825, 1.05263157894737],
+    "n_intervalos_red": 63,
+    "red_diadica": false,
+    "nota": {},
+    "estudio_borde": {
+      "decision": "red extendida grado pasos a cada lado de [tau_1, tau_G]",
+      "convencion_python": "BaseSplinet (Python) reproduce esta red con borde = \"extendido\" (defecto); borde = \"cero\" es la variante spnt_np_cero (solo errores)",
+      "motivo": "Splinets no periodico anula la funcion y sus derivadas en los nudos extremos",
+      "error_abs_medio_prueba_extendida": {
+        "tau_1": 0.291408752261197,
+        "tau_G": 0.27850857391338,
+        "interior": 0.386494244455777
+      },
+      "error_abs_medio_prueba_cero": {
+        "tau_1": 3.96738730337813,
+        "tau_G": 3.35574280187991,
+        "interior": 0.494136032968421
+      },
+      "l2_prueba_extendida": 0.50256985954742,
+      "l2_prueba_cero": 0.822421988625188,
+      "max_dif_reconstruccion_vs_bspline": 3.5527136788005e-14
+    }
+  },
+  "G": 288,
+  "K": 60,
+  "criterio": "gcv_entrenamiento",
+  "tabla_criterio": [
+    {
+      "K": 6,
+      "gcv": 0.3771917131422
+    },
+    {
+      "K": 9,
+      "gcv": 0.350173906504917
+    },
+    {
+      "K": 12,
+      "gcv": 0.327531969873352
+    },
+    {
+      "K": 15,
+      "gcv": 0.314109788888631
+    },
+    {
+      "K": 21,
+      "gcv": 0.297699385959162
+    },
+    {
+      "K": 24,
+      "gcv": 0.291629340224095
+    },
+    {
+      "K": 30,
+      "gcv": 0.283872311554474
+    },
+    {
+      "K": 36,
+      "gcv": 0.279269902194899
+    },
+    {
+      "K": 45,
+      "gcv": 0.27312146227982
+    },
+    {
+      "K": 48,
+      "gcv": 0.273093470366118
+    },
+    {
+      "K": 60,
+      "gcv": 0.271594321871067
+    },
+    {
+      "K": 72,
+      "gcv": 0.274334315244389
+    },
+    {
+      "K": 93,
+      "gcv": 0.284727861402764
+    },
+    {
+      "K": 96,
+      "gcv": 0.287599438152558
+    },
+    {
+      "K": 144,
+      "gcv": 0.349524285644853
+    },
+    {
+      "K": 189,
+      "gcv": 0.479666068387712
+    }
+  ],
+  "i_ini": 999,
+  "n_entrenamiento": 999,
+  "fecha_primer_dia_prueba": "2025-12-25",
+  "errores": {
+    "l2_ent": 0.412574804234738,
+    "linf_medio_ent": 1.45769083902925,
+    "linf_max_ent": 2.89656879660695,
+    "l2_pru": 0.50256985954742,
+    "linf_medio_pru": 1.75188566559001,
+    "linf_max_pru": 2.98441965616508,
+    "gcv": 0.271594321871067
+  },
+  "ortonormal_en_grilla": false,
+  "max_desviacion_gram_identidad": 0.990593952306704,
+  "umbral_soporte": 1e-10,
+  "soporte": [
+    {
+      "nombre": "gsob_001",
+      "tau_ini": 0.00347222222222222,
+      "tau_fin": 0.0208333333333333,
+      "n_puntos": 6,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_002",
+      "tau_ini": 0.00347222222222222,
+      "tau_fin": 0.0381944444444444,
+      "n_puntos": 11,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_003",
+      "tau_ini": 0.00347222222222222,
+      "tau_fin": 0.0555555555555556,
+      "n_puntos": 16,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_004",
+      "tau_ini": 0.00347222222222222,
+      "tau_fin": 0.0729166666666667,
+      "n_puntos": 21,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_005",
+      "tau_ini": 0.00347222222222222,
+      "tau_fin": 0.0902777777777778,
+      "n_puntos": 26,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_006",
+      "tau_ini": 0.00347222222222222,
+      "tau_fin": 0.107638888888889,
+      "n_puntos": 31,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_007",
+      "tau_ini": 0.00347222222222222,
+      "tau_fin": 0.125,
+      "n_puntos": 36,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_008",
+      "tau_ini": 0.00347222222222222,
+      "tau_fin": 0.142361111111111,
+      "n_puntos": 41,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_009",
+      "tau_ini": 0.00347222222222222,
+      "tau_fin": 0.159722222222222,
+      "n_puntos": 46,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_010",
+      "tau_ini": 0.00347222222222222,
+      "tau_fin": 0.177083333333333,
+      "n_puntos": 51,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_011",
+      "tau_ini": 0.00347222222222222,
+      "tau_fin": 0.194444444444444,
+      "n_puntos": 56,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_012",
+      "tau_ini": 0.00347222222222222,
+      "tau_fin": 0.211805555555556,
+      "n_puntos": 61,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_013",
+      "tau_ini": 0.00347222222222222,
+      "tau_fin": 0.229166666666667,
+      "n_puntos": 66,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_014",
+      "tau_ini": 0.00347222222222222,
+      "tau_fin": 0.246527777777778,
+      "n_puntos": 71,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_015",
+      "tau_ini": 0.00347222222222222,
+      "tau_fin": 0.263888888888889,
+      "n_puntos": 76,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_016",
+      "tau_ini": 0.00347222222222222,
+      "tau_fin": 0.28125,
+      "n_puntos": 81,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_017",
+      "tau_ini": 0.00347222222222222,
+      "tau_fin": 0.298611111111111,
+      "n_puntos": 86,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_018",
+      "tau_ini": 0.00347222222222222,
+      "tau_fin": 0.315972222222222,
+      "n_puntos": 91,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_019",
+      "tau_ini": 0.00347222222222222,
+      "tau_fin": 0.333333333333333,
+      "n_puntos": 96,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_020",
+      "tau_ini": 0.00347222222222222,
+      "tau_fin": 0.350694444444444,
+      "n_puntos": 101,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_021",
+      "tau_ini": 0.00347222222222222,
+      "tau_fin": 0.368055555555556,
+      "n_puntos": 106,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_022",
+      "tau_ini": 0.00347222222222222,
+      "tau_fin": 0.385416666666667,
+      "n_puntos": 111,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_023",
+      "tau_ini": 0.00347222222222222,
+      "tau_fin": 0.402777777777778,
+      "n_puntos": 116,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_024",
+      "tau_ini": 0.00347222222222222,
+      "tau_fin": 0.420138888888889,
+      "n_puntos": 121,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_025",
+      "tau_ini": 0.00347222222222222,
+      "tau_fin": 0.4375,
+      "n_puntos": 126,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_026",
+      "tau_ini": 0.00347222222222222,
+      "tau_fin": 0.454861111111111,
+      "n_puntos": 131,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_027",
+      "tau_ini": 0.00347222222222222,
+      "tau_fin": 0.472222222222222,
+      "n_puntos": 136,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_028",
+      "tau_ini": 0.00347222222222222,
+      "tau_fin": 0.489583333333333,
+      "n_puntos": 141,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_029",
+      "tau_ini": 0.00347222222222222,
+      "tau_fin": 0.510416666666667,
+      "n_puntos": 147,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_030",
+      "tau_ini": 0.00347222222222222,
+      "tau_fin": 0.527777777777778,
+      "n_puntos": 152,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_031",
+      "tau_ini": 0.00347222222222222,
+      "tau_fin": 0.545138888888889,
+      "n_puntos": 157,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_032",
+      "tau_ini": 0.00347222222222222,
+      "tau_fin": 0.5625,
+      "n_puntos": 162,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_033",
+      "tau_ini": 0.00347222222222222,
+      "tau_fin": 0.579861111111111,
+      "n_puntos": 167,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_034",
+      "tau_ini": 0.00347222222222222,
+      "tau_fin": 0.597222222222222,
+      "n_puntos": 172,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_035",
+      "tau_ini": 0.00347222222222222,
+      "tau_fin": 0.614583333333333,
+      "n_puntos": 177,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_036",
+      "tau_ini": 0.00347222222222222,
+      "tau_fin": 0.631944444444444,
+      "n_puntos": 182,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_037",
+      "tau_ini": 0.00347222222222222,
+      "tau_fin": 0.649305555555556,
+      "n_puntos": 187,
+      "contiguo": true
+    },
+    {
+      "nombre": "gsob_038",
+      "tau_ini": 0.00347222222222222,
+      "tau_fin": 0.666666666666667,
+      "n_puntos": 191,
+      "contiguo": false
+    },
+    {
+      "nombre": "gsob_039",
+      "tau_ini": 0.00347222222222222,
+      "tau_fin": 0.684027777777778,
+      "n_puntos": 196,
+      "contiguo": false
+    },
+    {
+      "nombre": "gsob_040",
+      "tau_ini": 0.00347222222222222,
+      "tau_fin": 0.701388888888889,
+      "n_puntos": 200,
+      "contiguo": false
+    },
+    {
+      "nombre": "gsob_041",
+      "tau_ini": 0.00347222222222222,
+      "tau_fin": 0.71875,
+      "n_puntos": 205,
+      "contiguo": false
+    },
+    {
+      "nombre": "gsob_042",
+      "tau_ini": 0.0138888888888889,
+      "tau_fin": 0.736111111111111,
+      "n_puntos": 206,
+      "contiguo": false
+    },
+    {
+      "nombre": "gsob_043",
+      "tau_ini": 0.03125,
+      "tau_fin": 0.753472222222222,
+      "n_puntos": 206,
+      "contiguo": false
+    },
+    {
+      "nombre": "gsob_044",
+      "tau_ini": 0.0486111111111111,
+      "tau_fin": 0.770833333333333,
+      "n_puntos": 206,
+      "contiguo": false
+    },
+    {
+      "nombre": "gsob_045",
+      "tau_ini": 0.0659722222222222,
+      "tau_fin": 0.788194444444444,
+      "n_puntos": 206,
+      "contiguo": false
+    },
+    {
+      "nombre": "gsob_046",
+      "tau_ini": 0.0833333333333333,
+      "tau_fin": 0.805555555555556,
+      "n_puntos": 206,
+      "contiguo": false
+    },
+    {
+      "nombre": "gsob_047",
+      "tau_ini": 0.100694444444444,
+      "tau_fin": 0.822916666666667,
+      "n_puntos": 207,
+      "contiguo": false
+    },
+    {
+      "nombre": "gsob_048",
+      "tau_ini": 0.118055555555556,
+      "tau_fin": 0.840277777777778,
+      "n_puntos": 207,
+      "contiguo": false
+    },
+    {
+      "nombre": "gsob_049",
+      "tau_ini": 0.138888888888889,
+      "tau_fin": 0.857638888888889,
+      "n_puntos": 206,
+      "contiguo": false
+    },
+    {
+      "nombre": "gsob_050",
+      "tau_ini": 0.15625,
+      "tau_fin": 0.875,
+      "n_puntos": 205,
+      "contiguo": false
+    },
+    {
+      "nombre": "gsob_051",
+      "tau_ini": 0.173611111111111,
+      "tau_fin": 0.892361111111111,
+      "n_puntos": 205,
+      "contiguo": false
+    },
+    {
+      "nombre": "gsob_052",
+      "tau_ini": 0.190972222222222,
+      "tau_fin": 0.909722222222222,
+      "n_puntos": 205,
+      "contiguo": false
+    },
+    {
+      "nombre": "gsob_053",
+      "tau_ini": 0.208333333333333,
+      "tau_fin": 0.927083333333333,
+      "n_puntos": 205,
+      "contiguo": false
+    },
+    {
+      "nombre": "gsob_054",
+      "tau_ini": 0.225694444444444,
+      "tau_fin": 0.944444444444444,
+      "n_puntos": 205,
+      "contiguo": false
+    },
+    {
+      "nombre": "gsob_055",
+      "tau_ini": 0.243055555555556,
+      "tau_fin": 0.961805555555556,
+      "n_puntos": 204,
+      "contiguo": false
+    },
+    {
+      "nombre": "gsob_056",
+      "tau_ini": 0.260416666666667,
+      "tau_fin": 0.979166666666667,
+      "n_puntos": 204,
+      "contiguo": false
+    },
+    {
+      "nombre": "gsob_057",
+      "tau_ini": 0.277777777777778,
+      "tau_fin": 0.996527777777778,
+      "n_puntos": 200,
+      "contiguo": false
+    },
+    {
+      "nombre": "gsob_058",
+      "tau_ini": 0.295138888888889,
+      "tau_fin": 1,
+      "n_puntos": 197,
+      "contiguo": false
+    },
+    {
+      "nombre": "gsob_059",
+      "tau_ini": 0.3125,
+      "tau_fin": 1,
+      "n_puntos": 193,
+      "contiguo": false
+    },
+    {
+      "nombre": "gsob_060",
+      "tau_ini": 0.329861111111111,
+      "tau_fin": 1,
+      "n_puntos": 188,
+      "contiguo": false
+    }
+  ]
+}
