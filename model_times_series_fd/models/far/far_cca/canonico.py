@@ -268,7 +268,7 @@ class FARCanonico(FARGrilla):
 def seleccionar_canonico(X, tau, ks=(1, 2, 3), suavidades=(1e-4, 1e-2, 1.0, 1e2, 1e4),
                          rezagos=1, frac_val: float = 0.2, pesos_tau=None, *, pliegues: int = 1,
                          h_val=1, escala_suavidad: str = "traza",
-                         pliegue=None) -> tuple[dict, "Seleccion"]:
+                         pliegue=None, exogenas=None) -> tuple[dict, "Seleccion"]:
     """Elige (k, suavidad) por RMSE_F en validación hacia adelante.
 
     Con lo que devuelve, `FARCanonico(dominio, **elegido).ajustar(X, seleccion)` arma el modelo.
@@ -297,6 +297,8 @@ def seleccionar_canonico(X, tau, ks=(1, 2, 3), suavidades=(1e-4, 1e-2, 1.0, 1e2,
         Escala de la penalización (ver `FARCanonico`).
     pliegue : callable o None, por defecto None
         `pliegue(a)` devuelve la corrección (n, G) que se suma a X en el bloque que empieza en a.
+    exogenas : pd.DataFrame o array-like (T, q) o None, por defecto None
+        Exógenas de los mismos días que X; pasarlas también al ajustar el elegido.
 
     Devuelve
     --------
@@ -314,6 +316,6 @@ def seleccionar_canonico(X, tau, ks=(1, 2, 3), suavidades=(1e-4, 1e-2, 1.0, 1e2,
     (k, lam), sel = seleccionar_por_validacion(
         X, dom, lambda c: FARCanonico(dom, c[0], c[1], rezagos, escala_suavidad=escala_suavidad),
         itertools.product(ks, suavidades), "prediccion", ("k", "suavidad"), frac_val, pliegues,
-        h_val, pliegue)
+        h_val, pliegue, exogenas)
     return ({"k": k, "suavidad": lam, "rezagos": rezagos, "escala_suavidad": escala_suavidad},
             sel)

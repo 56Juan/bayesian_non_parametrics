@@ -23,7 +23,13 @@ KO, CCA) exponen además, con el mismo nombre, tras ajustar:
                    del método (scores en Bosq, z = (X - mu) sqrt(w) en KO y CCA)
 
 y `nucleo(rezago)`, `radio_espectral()`, `resumen()`, `tabla_validacion()` y un `repr` de una
-línea. Con criterio "fijo" o "varianza", `seleccion_` se calcula la primera vez que se pide.
+línea. Los tres aceptan variables exógenas escalares, `ajustar(X, exogenas=Z)`:
+
+    X_t = mu + sum_k beta_k (z_{t,k} - z̄_k) + U_t,     U_t el FAR del método,
+
+con beta_k(τ) por MCO en el entrenamiento y todo lo anterior referido a U_t. Al pronosticar,
+`predecir(X, h, exogenas=Z)` lleva una fila por día de X más las de los h días siguientes, que
+deben conocerse de antemano (p. ej. el calendario). Con criterio "fijo" o "varianza", `seleccion_` se calcula la primera vez que se pide.
 
 Funciones
 ---------
@@ -37,6 +43,7 @@ Clases
       (abstracto).
     - `nucleo(...)`: devuelve el núcleo psi_i(τ, s) de un rezago en la grilla (abstracto).
     - `radio_espectral()`: calcula el radio espectral de Psi (abstracto).
+    - `efecto_exogenas(exogenas)`: curva que suman las exógenas cada día.
     - `proporcion_explicada()`: calcula la parte de la importancia total que retiene el
       truncamiento.
     - `seleccion_`: cómo se eligió el truncamiento, como `Seleccion`.
@@ -60,6 +67,7 @@ import pandas as pd
 from ....fit.bandas import limites_banda
 from ....utils.curvas import curvas
 from ....utils.quadrature import como_dominio
+from .exogenas import matriz_exogenas
 from .validacion import (bloques_de_validacion, horizontes_validacion, pronosticos_en_bloques,
                          seleccionar_por_validacion)
 
@@ -144,6 +152,8 @@ class ModeloFAR(ABC):
         Nombre corto del método: "bosq", "ko" o "cca".
     X_ent_, mu_, d_, importancia_, sigma_, n_obs_ : según el método
         Lo que deja `ajustar` (ver el módulo).
+    coef_exogenas_, nombres_exogenas_, exo_ent_ : np.ndarray (q, G), list o None, np.ndarray (T, q)
+        Curvas beta_k, nombres de las variables y exógenas de entrenamiento; None sin exógenas.
 
     Restricciones
     -------------
@@ -154,6 +164,7 @@ class ModeloFAR(ABC):
 
     metodo: str | None = None                            # "bosq", "ko", "cca"
     _parametros: tuple = ("d",)                          # coordenadas de un candidato
+    exo_ent_ = coef_exogenas_ = nombres_exogenas_ = None # sin exógenas
 
     def __init__(self, tau, pesos_tau=None, rezagos=1):
         """Guarda la grilla y los rezagos, y deja la validación por defecto.
@@ -256,6 +267,99 @@ class ModeloFAR(ABC):
         - El modelo debe estar ajustado.
         """
 
+    # ---------- exogenas ----------
+    def _regresion(self, X, exogenas, filtro=None) -> np.ndarray:
+        """Estima beta_k(τ) por MCO y devuelve las curvas sin el efecto de las exógenas.
+
+        Parámetros
+        ----------
+        X : np.ndarray (T, G)
+            Curvas de entrenamiento.
+        exogenas : pd.DataFrame, array-like (T, q) o None
+            Exógenas de los mismos días; None deja el modelo sin ellas.
+        filtro : callable o None, por defecto None
+            Diferencia que se aplica a X y a las exógenas antes de la regresión (SARIMA).
+
+        Devuelve
+        --------
+        np.ndarray (T, G)
+            U = X - efecto; con la misma media que X.
+
+        Restricciones
+        -------------
+        - Una fila de exógenas por curva (ValueError).
+        - Con columnas constantes o colineales usa la solución de norma mínima, sin aviso.
+        """
+        if exogenas is None:
+            self.exo_ent_ = self.coef_exogenas_ = self.nombres_exogenas_ = None
+            return X
+        Z, self.nombres_exogenas_ = matriz_exogenas(exogenas, X.shape[0])
+        self.exo_ent_, self._media_exo = Z, Z.mean(axis=0)
+        D, Y = Z - self._media_exo, X - X.mean(axis=0)
+        if filtro is not None:
+            D, Y = filtro(D), filtro(Y)
+            D[np.abs(D) < 1e-10 * max(np.abs(Z).max(), 1e-300)] = 0.0   # redondeo de la diferencia
+        self.coef_exogenas_ = np.linalg.lstsq(D, Y, rcond=1e-10)[0]
+        return X - self.efecto_exogenas(Z)
+
+    def efecto_exogenas(self, exogenas) -> np.ndarray:
+        """Curva que suman las exógenas cada día, respecto de la media de entrenamiento.
+
+        Parámetros
+        ----------
+        exogenas : pd.DataFrame o array-like (n, q)
+            Exógenas, con las columnas del ajuste.
+
+        Devuelve
+        --------
+        np.ndarray (n, G)
+            sum_k beta_k(τ) (z_{t,k} - z̄_k).
+
+        Restricciones
+        -------------
+        - El modelo debe haberse ajustado con exógenas (RuntimeError).
+        - Las mismas columnas, en el mismo orden (ValueError).
+        """
+        if self.coef_exogenas_ is None:
+            raise RuntimeError("El modelo no se ajustó con exógenas.")
+        Z, nombres = matriz_exogenas(exogenas)
+        if Z.shape[1] != self.coef_exogenas_.shape[0] or (
+                None not in (nombres, self.nombres_exogenas_) and nombres != self.nombres_exogenas_):
+            raise ValueError("Las exógenas deben tener las mismas columnas que en el ajuste.")
+        return (Z - self._media_exo) @ self.coef_exogenas_
+
+    def _separar_exogenas(self, X, h: int, exogenas):
+        """Quita a X el efecto de las exógenas y devuelve el de los días pronosticados.
+
+        Parámetros
+        ----------
+        X : np.ndarray (n, G)
+            Bloque de curvas.
+        h : int
+            Horizonte.
+        exogenas : pd.DataFrame, array-like (n + h, q) o None
+            Exógenas de los días de X y de los h siguientes.
+
+        Devuelve
+        --------
+        tuple[np.ndarray, np.ndarray o float]
+            (U (n, G), efecto (n - m + 1, G) de los días objetivo); (X, 0.0) sin exógenas.
+
+        Restricciones
+        -------------
+        - Se piden si y sólo si el modelo se ajustó con ellas, con n + h filas (ValueError).
+        """
+        if (exogenas is None) != (self.coef_exogenas_ is None):
+            raise ValueError("Pasar `exogenas` al predecir si, y sólo si, se ajustó con ellas.")
+        if exogenas is None:
+            return X, 0.0
+        n = X.shape[0]
+        if len(exogenas) != n + h:
+            raise ValueError(f"Al predecir, las exógenas deben tener {n + h} filas (n + h); "
+                             f"recibidas {len(exogenas)}.")
+        efecto = self.efecto_exogenas(exogenas)
+        return X - efecto[:n], efecto[self.m - 1 + h:]
+
     def proporcion_explicada(self) -> float:
         """Parte de la importancia total que retiene el truncamiento.
 
@@ -295,7 +399,7 @@ class ModeloFAR(ABC):
             _, self._seleccion = seleccionar_por_validacion(
                 self.X_ent_, self.dominio, lambda _: self._clon(), [self._candidato()],
                 self._criterio, self._parametros, v["frac_val"], v["pliegues"], v["h_val"],
-                getattr(self, "_pliegue", None))
+                getattr(self, "_pliegue", None), self.exo_ent_)
         return self._seleccion
 
     @seleccion_.setter
@@ -469,7 +573,7 @@ class ModeloFAR(ABC):
         return E.T @ E / E.shape[0]
 
     # ---------- sobre `predecir` ----------
-    def residuos(self, X, h: int = 1) -> np.ndarray:
+    def residuos(self, X, h: int = 1, exogenas=None) -> np.ndarray:
         """Residuos de pronóstico a h pasos sobre una secuencia contigua.
 
         Parámetros
@@ -478,6 +582,8 @@ class ModeloFAR(ABC):
             Curvas contiguas en orden temporal.
         h : int, por defecto 1
             Horizonte del pronóstico, en pasos (días).
+        exogenas : pd.DataFrame o array-like (n, q) o None, por defecto None
+            Exógenas de los días de X; obligatorias si se ajustó con ellas.
 
         Devuelve
         --------
@@ -494,6 +600,8 @@ class ModeloFAR(ABC):
         n_obs = X.shape[0] - self.m + 1 - h
         if n_obs < 1:
             raise ValueError("Secuencia demasiado corta para este h y estos rezagos.")
+        if exogenas is not None:                         # n - h orígenes y sus h días siguientes
+            return X[self.m - 1 + h:] - self.predecir(X[:-h], h, exogenas=exogenas)
         return X[self.m - 1 + h:] - self.predecir(X, h)[:n_obs]
 
     def residuos_validacion(self, h=1, frac_val: float = 0.5, pliegues: int = 5, pliegue=None):
@@ -534,7 +642,7 @@ class ModeloFAR(ABC):
         hs = horizontes_validacion(h)
         bloques = bloques_de_validacion(self.X_ent_.shape[0], frac_val, pliegues)
         r = pronosticos_en_bloques(self.X_ent_, self._replica, bloques, hs,
-                                   self._pliegue if pliegue is None else pliegue)
+                                   self._pliegue if pliegue is None else pliegue, self.exo_ent_)
         E = {k: o - p for k, (o, p) in r.items()}
         return E[hs[0]] if np.isscalar(h) else E
 
@@ -565,10 +673,12 @@ class ModeloFAR(ABC):
         hs = horizontes_validacion(horizontes)
         if calibracion == "validacion":
             return self.residuos_validacion(hs, **opciones)
-        return {h: self.residuos(self.X_ent_, h) for h in hs}
+        exo = {} if self.exo_ent_ is None else {"exogenas": self.exo_ent_}
+        return {h: self.residuos(self.X_ent_, h, **exo) for h in hs}
 
     def intervalos(self, X, h: int = 1, nivel: float = 0.95,
-                   tipo: str = "puntual", residuos=None, calibracion: str = "entrenamiento"):
+                   tipo: str = "puntual", residuos=None, calibracion: str = "entrenamiento",
+                   exogenas=None):
         """Pronóstico y banda, sumándole cuantiles de los errores del modelo.
 
         tipo="puntual": cuantiles por τ (cobertura por punto). tipo="simultaneo": pred + m(τ) ± c
@@ -591,6 +701,8 @@ class ModeloFAR(ABC):
             De dónde salen los errores. "entrenamiento": residuos en muestra, que subestiman el
             error y dejan la banda corta si el modelo es grande. "validacion": errores fuera de
             muestra de `residuos_validacion`. Con `residuos`, sólo dice de qué clase son.
+        exogenas : pd.DataFrame o array-like (n + h, q) o None, por defecto None
+            Exógenas de los días de X y de los h siguientes; obligatorias si se ajustó con ellas.
 
         Devuelve
         --------
@@ -608,7 +720,7 @@ class ModeloFAR(ABC):
         E = (self.errores_calibracion((h,), calibracion)[h] if residuos is None
              else curvas(residuos, self.tau.size, "residuos"))
         lo, hi = limites_banda(E, nivel, tipo, fuera_de_muestra=calibracion == "validacion")
-        pred = self.predecir(X, h)
+        pred = self.predecir(X, h) if exogenas is None else self.predecir(X, h, exogenas=exogenas)
         return pred, pred + lo, pred + hi
 
     def _estado(self, xi) -> np.ndarray:

@@ -75,6 +75,7 @@ model_times_series_fd/
 │   │   ├── far_bosq/      FARBosq, ajustar_bosq, componentes_por_varianza
 │   │   ├── far_ko/        FactoresPredictivos, seleccionar_factores
 │   │   └── far_cca/       FARCanonico, seleccionar_canonico, penalizacion_curvatura
+│   ├── sarima_funcional/  SARIMAFuncional, seleccionar_sarima
 │   ├── gemelas/           Media, Ingenuo, T1Nivel, T2UltimoValor, T3PorPunto, seleccionar_gemelas
 │   └── garch_funcional/   FGARCH11, VarianzaConstante, EWMAFuncional, qlike_f, ljung_box
 ├── fit/                   metricas (las 10 métricas, evaluar, evaluar_ventanas), pruebas (diebold_mariano, ljung_box)
@@ -248,6 +249,20 @@ evaluar_ventanas(X[n_ent:], pred, tau, w=30, li=li, ls=ls, nivel=0.95)
 - **Truncamiento**: el número de componentes y $M$ se deciden sólo con el entrenamiento.
 - **Misma partición y misma grilla** para todos los modelos, y contra las referencias simples (media
   de entrenamiento, curva cero, persistencia) y la gemela escalar cuando existe.
+
+### SARIMA funcional y variables exógenas
+
+`SARIMAFuncional(dominio, orden=(1, 0, 1), estacional=(0, 1, 1, 7))` es un SARIMA multiplicativo con
+operadores sobre los scores de la FPCA, con el mismo contrato que los FAR. Los FAR y el SARIMA
+aceptan variables exógenas escalares; al predecir se pasan los días de `X` y los `h` siguientes:
+
+```python
+Z = exogenas_calendario(c.unidades, ("dia",))                    # categorías 0/1
+FARBosq(dom, 1).ajustar(X[:n])                                   # FAR clásico
+FARBosq(dom, [1, 7]).ajustar(X[:n])                              # rezagos específicos
+FARBosq(dom, [1, 7]).ajustar(X[:n], exogenas=Z[:n])              # con el día de la semana
+SARIMAFuncional(dom, (1, 0, 1), (0, 1, 1, 7)).ajustar(X[:n])     # SARIMA funcional
+```
 
 ### Gemelas escalares
 

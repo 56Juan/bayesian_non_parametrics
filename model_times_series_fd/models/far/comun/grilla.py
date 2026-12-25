@@ -182,7 +182,7 @@ class FARGrilla(ModeloFAR):
         self.mu_ = self.B_ = None
 
     # ---------- ajuste ----------
-    def ajustar(self, X, seleccion=None):
+    def ajustar(self, X, seleccion=None, exogenas=None):
         """Ajusta el modelo: media, momentos, operador y covarianza de residuos.
 
         Parámetros
@@ -192,6 +192,8 @@ class FARGrilla(ModeloFAR):
         seleccion : Seleccion o None, por defecto None
             La elección de hiperparámetros con que se construyó el modelo; None lo marca como
             "fijo".
+        exogenas : pd.DataFrame o array-like (T, q) o None, por defecto None
+            Variables exógenas de los mismos días que X (ver `comun.exogenas`).
 
         Devuelve
         --------
@@ -210,10 +212,10 @@ class FARGrilla(ModeloFAR):
         self.X_ent_ = X
         self.mu_ = X.mean(axis=0)
         self._raiz_w = np.sqrt(self.w)
-        self._Z = (X - self.mu_) * self._raiz_w
+        self._Z = (self._regresion(X, exogenas) - self.mu_) * self._raiz_w
         self.B_ = self._operador()
         self.n_obs_ = (X.shape[0], X.shape[0] - self.m)
-        self.sigma_ = self._covarianza(self.residuos(X) * self._raiz_w)
+        self.sigma_ = self._covarianza(self.residuos(X, exogenas=self.exo_ent_) * self._raiz_w)
         self._seleccion = seleccion
         self._criterio = "fijo" if seleccion is None else seleccion.criterio
         return self
@@ -306,7 +308,7 @@ class FARGrilla(ModeloFAR):
         self.importancia_ = np.asarray(importancia, dtype=float)
 
     # ---------- pronostico ----------
-    def predecir(self, X, h: int = 1) -> np.ndarray:
+    def predecir(self, X, h: int = 1, exogenas=None) -> np.ndarray:
         """Pronóstico iterado a h pasos desde cada origen con historia completa.
 
         Aplica `B_` h veces, cada vez sobre el pronóstico anterior.
@@ -317,6 +319,8 @@ class FARGrilla(ModeloFAR):
             Bloque contiguo de curvas en orden temporal, con n >= m.
         h : int, por defecto 1
             Horizonte del pronóstico, en pasos (días).
+        exogenas : pd.DataFrame o array-like (n + h, q) o None, por defecto None
+            Exógenas de los días de X y de los h siguientes; obligatorias si se ajustó con ellas.
 
         Devuelve
         --------
@@ -335,12 +339,13 @@ class FARGrilla(ModeloFAR):
         if h < 1:
             raise ValueError("h debe ser >= 1.")
         X = curvas(X, self.tau.size)
+        U, efecto = self._separar_exogenas(X, h, exogenas)
         L, G = self.rezagos_, self.tau.size
-        S = self._estado((X - self.mu_) * self._raiz_w)
+        S = self._estado((U - self.mu_) * self._raiz_w)
         for _ in range(h):
             nuevo = sum(S[:, i - 1] @ self.B_[a * G:(a + 1) * G] for a, i in enumerate(L))
             S = np.concatenate([nuevo[:, None], S[:, :-1]], axis=1)
-        return self.mu_ + S[:, 0] / self._raiz_w
+        return self.mu_ + S[:, 0] / self._raiz_w + efecto
 
     # ---------- diagnostico ----------
     def radio_espectral(self) -> float:

@@ -15,6 +15,7 @@ Funciones
 from __future__ import annotations
 
 import numpy as np
+import pandas as pd
 
 __all__ = ["alinear", "pronostico_modelo"]
 
@@ -49,7 +50,8 @@ def alinear(n: int, i_ini: int, h: int, m: int = 1) -> slice:
 
 
 def pronostico_modelo(modelo, X, i_ini: int, h: int = 1, nivel: float | None = None,
-                      tipo: str = "puntual", residuos=None, calibracion: str = "entrenamiento"):
+                      tipo: str = "puntual", residuos=None, calibracion: str = "entrenamiento",
+                      exogenas=None):
     """Pronóstico de los días de prueba con un modelo ya ajustado, con o sin banda.
 
     El pronóstico del día j a horizonte h usa sólo las filas hasta j - h.
@@ -72,6 +74,8 @@ def pronostico_modelo(modelo, X, i_ini: int, h: int = 1, nivel: float | None = N
         Errores ya calculados para calibrar; None los calcula según `calibracion`.
     calibracion : {"entrenamiento", "validacion"}, por defecto 'entrenamiento'
         Errores con que se calibra la banda (ver `ModeloFAR.intervalos`).
+    exogenas : pd.DataFrame o array-like (T, q) o None, por defecto None
+        Exógenas de los mismos días que X; sólo las usan los modelos ajustados con ellas.
 
     Devuelve
     --------
@@ -85,11 +89,17 @@ def pronostico_modelo(modelo, X, i_ini: int, h: int = 1, nivel: float | None = N
     """
     X = np.asarray(X, dtype=float)
     s = alinear(X.shape[0], i_ini, h, getattr(modelo, "m", 1))
+    exo = {}
+    if exogenas is not None and getattr(modelo, "coef_exogenas_", None) is not None:
+        Z = exogenas.iloc if isinstance(exogenas, pd.DataFrame) else np.asarray(exogenas)
+        exo["exogenas"] = Z[s.start:s.stop + h]
+        if len(exogenas) != X.shape[0]:
+            raise ValueError("exogenas debe tener una fila por curva de X.")
     if nivel is None:
-        pred = modelo.predecir(X[s], h)
+        pred = modelo.predecir(X[s], h, **exo)
         li = ls = None
     else:
-        pred, li, ls = modelo.intervalos(X[s], h, nivel, tipo, residuos, calibracion)
+        pred, li, ls = modelo.intervalos(X[s], h, nivel, tipo, residuos, calibracion, **exo)
     if pred.shape[0] != X.shape[0] - i_ini:
         raise RuntimeError("Desalineacion entre pronosticos y dias de prueba.")
     return pred, li, ls

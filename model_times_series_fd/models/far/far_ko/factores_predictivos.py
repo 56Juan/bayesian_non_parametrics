@@ -278,7 +278,8 @@ class FactoresPredictivos(FARGrilla):
 def seleccionar_factores(X, tau, ks=(1, 2, 3), alphas=(1e-3, 1e-2, 1e-1, 1.0), rezagos=1,
                          frac_val: float = 0.2, pesos_tau=None, *, pliegues: int = 1,
                          h_val=1, estimador: str = "kargin_onatski",
-                         escala_alpha: str = "traza", pliegue=None) -> tuple[dict, "Seleccion"]:
+                         escala_alpha: str = "traza", pliegue=None,
+                         exogenas=None) -> tuple[dict, "Seleccion"]:
     """Elige (k, alpha) por RMSE_F en validación hacia adelante.
 
     Con lo que devuelve, `FactoresPredictivos(dominio, **elegido).ajustar(X, seleccion)` arma el
@@ -310,6 +311,8 @@ def seleccionar_factores(X, tau, ks=(1, 2, 3), alphas=(1e-3, 1e-2, 1e-1, 1.0), r
         Escala de `alpha`.
     pliegue : callable o None, por defecto None
         `pliegue(a)` devuelve la corrección (n, G) que se suma a X en el bloque que empieza en a.
+    exogenas : pd.DataFrame o array-like (T, q) o None, por defecto None
+        Exógenas de los mismos días que X; pasarlas también al ajustar el elegido.
 
     Devuelve
     --------
@@ -328,6 +331,6 @@ def seleccionar_factores(X, tau, ks=(1, 2, 3), alphas=(1e-3, 1e-2, 1e-1, 1.0), r
         X, dom, lambda c: FactoresPredictivos(dom, c[0], c[1], rezagos, estimador=estimador,
                                               escala_alpha=escala_alpha),
         itertools.product(ks, alphas), "prediccion", ("k", "alpha"), frac_val, pliegues, h_val,
-        pliegue)
+        pliegue, exogenas)
     return ({"k": k, "alpha": a, "rezagos": rezagos, "estimador": estimador,
              "escala_alpha": escala_alpha}, sel)

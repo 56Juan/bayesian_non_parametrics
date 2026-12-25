@@ -4,6 +4,10 @@
 hacia adelante de cada candidato y la validación usada. Con criterio "fijo" o "varianza" hay un
 solo candidato, la regla misma, evaluada con la misma validación que "prediccion".
 
+Funciones
+---------
+- `criterio_componentes(componentes)`: criterio de truncamiento según el tipo de `componentes`.
+
 Clases
 ------
 - `Seleccion`: elección del truncamiento de un FAR, hecha sólo con entrenamiento.
@@ -19,9 +23,44 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-__all__ = ["Seleccion", "CRITERIOS"]
+__all__ = ["Seleccion", "CRITERIOS", "criterio_componentes"]
 
 CRITERIOS = ("fijo", "varianza", "prediccion")
+
+
+def criterio_componentes(componentes) -> str:
+    """Criterio de truncamiento según el tipo de `componentes`.
+
+    Parámetros
+    ----------
+    componentes : int, float o str
+        Especificación del usuario (ver `FARBosq`).
+
+    Devuelve
+    --------
+    str
+        "fijo" (int), "varianza" (float) o "prediccion".
+
+    Restricciones
+    -------------
+    - int >= 1, float en (0, 1] o "prediccion"; otro valor, incluido un bool, da ValueError.
+    - El tipo importa: 1 es una componente y 1.0 es toda la varianza.
+    """
+    if isinstance(componentes, str):
+        if componentes != "prediccion":
+            raise ValueError(f"componentes de texto sólo puede ser 'prediccion'; recibido {componentes!r}.")
+        return "prediccion"
+    if isinstance(componentes, (bool, np.bool_)):
+        raise ValueError("componentes debe ser int, float en (0, 1] o 'prediccion'.")
+    if isinstance(componentes, (int, np.integer)):
+        if componentes < 1:
+            raise ValueError("componentes debe ser >= 1.")
+        return "fijo"
+    if isinstance(componentes, (float, np.floating)):
+        if not 0 < componentes <= 1:
+            raise ValueError("La proporción de varianza debe estar en (0, 1].")
+        return "varianza"
+    raise ValueError("componentes debe ser int, float en (0, 1] o 'prediccion'.")
 
 
 @dataclass

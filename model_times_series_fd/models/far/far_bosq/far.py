@@ -46,46 +46,11 @@ from __future__ import annotations
 
 import numpy as np
 
-from ..comun import (ModeloFAR, bloques_de_validacion, curvas, horizontes_validacion,
-                     seleccionar_por_validacion)
+from ..comun import (ModeloFAR, bloques_de_validacion, criterio_componentes, curvas,
+                     horizontes_validacion, seleccionar_por_validacion)
 from .seleccion import componentes_por_varianza
 
 __all__ = ["FARBosq", "ajustar_bosq"]
-
-
-def _criterio(componentes) -> str:
-    """Criterio de truncamiento según el tipo de `componentes`.
-
-    Parámetros
-    ----------
-    componentes : int, float o str
-        Especificación del usuario (ver `FARBosq`).
-
-    Devuelve
-    --------
-    str
-        "fijo" (int), "varianza" (float) o "prediccion".
-
-    Restricciones
-    -------------
-    - int >= 1, float en (0, 1] o "prediccion"; otro valor, incluido un bool, da ValueError.
-    - El tipo importa: 1 es una componente y 1.0 es toda la varianza.
-    """
-    if isinstance(componentes, str):
-        if componentes != "prediccion":
-            raise ValueError(f"componentes de texto sólo puede ser 'prediccion'; recibido {componentes!r}.")
-        return "prediccion"
-    if isinstance(componentes, (bool, np.bool_)):
-        raise ValueError("componentes debe ser int, float en (0, 1] o 'prediccion'.")
-    if isinstance(componentes, (int, np.integer)):
-        if componentes < 1:
-            raise ValueError("componentes debe ser >= 1.")
-        return "fijo"
-    if isinstance(componentes, (float, np.floating)):
-        if not 0 < componentes <= 1:
-            raise ValueError("La proporción de varianza debe estar en (0, 1].")
-        return "varianza"
-    raise ValueError("componentes debe ser int, float en (0, 1] o 'prediccion'.")
 
 
 class FARBosq(ModeloFAR):
@@ -186,7 +151,7 @@ class FARBosq(ModeloFAR):
           clase).
         """
         super().__init__(dominio, None, rezagos)
-        self._criterio = _criterio(componentes)
+        self._criterio = criterio_componentes(componentes)
         if max_componentes is not None and max_componentes < 1:
             raise ValueError("max_componentes debe ser >= 1.")
         hs = horizontes_validacion(h_val)                          # uno o varios h
@@ -200,13 +165,15 @@ class FARBosq(ModeloFAR):
         self.mu_ = self.d_ = self.A_ = None
 
     # ---------- ajuste ----------
-    def ajustar(self, X) -> "FARBosq":
+    def ajustar(self, X, exogenas=None) -> "FARBosq":
         """Estima media, FPCA, truncamiento y operador con el entrenamiento.
 
         Parámetros
         ----------
         X : array-like (T, G)
             Curvas de entrenamiento en orden temporal, sin huecos, una por fila.
+        exogenas : pd.DataFrame o array-like (T, q) o None, por defecto None
+            Variables exógenas de los mismos días que X (ver `comun.exogenas`).
 
         Devuelve
         --------
@@ -228,7 +195,8 @@ class FARBosq(ModeloFAR):
         self.X_ent_, self._seleccion = X, None
         self.mu_ = X.mean(axis=0)
         raiz_w = np.sqrt(self.w)
-        Z = (X - self.mu_) * raiz_w                               # L2 -> euclidiana
+        U = self._regresion(X, exogenas)                          # sin el efecto de las exógenas
+        Z = (U - self.mu_) * raiz_w                               # L2 -> euclidiana
         _, s, Vt = np.linalg.svd(Z, full_matrices=False)
         self.autovalores_ = self.importancia_ = s**2 / T          # todos los lambda_j
         tope = min(T - 2, G) if self.estimador_ == "yule_walker" else s.size
@@ -259,8 +227,8 @@ class FARBosq(ModeloFAR):
         normas = np.sqrt((self.cargas_**2 * self.w).sum(axis=1))
         self.direcciones_ = self.cargas_ / np.where(normas > 0, normas, 1.0)[:, None]
         self.n_obs_ = (T, T - m)
-        self.sigma_ = self._covarianza(self.scores_[m:] - self.predecir_scores(X)[:-1])
-        self.error_reconstruccion_ = self.error_reconstruccion(X)
+        self.sigma_ = self._covarianza(self.scores_[m:] - self._iterar_scores(self.scores_, 1)[:-1])
+        self.error_reconstruccion_ = self.error_reconstruccion(U)
         self.condicion_ = float(lam[0] / lam[-1])
         return self
 
@@ -296,7 +264,7 @@ class FARBosq(ModeloFAR):
         d, self._seleccion = seleccionar_por_validacion(
             X, self.dominio, lambda c: FARBosq(self.dominio, self.rezagos_, int(c)),
             range(1, min(self.max_componentes or self.tau.size, tope) + 1), "prediccion",
-            ("d",), v["frac_val"], v["pliegues"], v["h_val"], self._pliegue)
+            ("d",), v["frac_val"], v["pliegues"], v["h_val"], self._pliegue, self.exo_ent_)
         return int(d)
 
     def _yule_walker(self) -> np.ndarray:
@@ -440,7 +408,32 @@ class FARBosq(ModeloFAR):
         return self.mu_ + np.atleast_2d(xi) @ self.autofunciones_
 
     # ---------- pronostico ----------
-    def predecir_scores(self, X, h: int = 1) -> np.ndarray:
+    def _iterar_scores(self, xi, h: int) -> np.ndarray:
+        """Autorregresión iterada h pasos sobre los scores.
+
+        Parámetros
+        ----------
+        xi : np.ndarray (n, d)
+            Scores de un bloque contiguo.
+        h : int
+            Número de pasos.
+
+        Devuelve
+        --------
+        np.ndarray (n - m + 1, d)
+            Scores pronosticados, un origen por fila.
+
+        Restricciones
+        -------------
+        - Al menos m filas (ValueError).
+        """
+        S = self._estado(xi)
+        for _ in range(h):
+            nuevo = sum(S[:, i - 1] @ self.A_[i].T for i in self.rezagos_)
+            S = np.concatenate([nuevo[:, None], S[:, :-1]], axis=1)
+        return S[:, 0]
+
+    def predecir_scores(self, X, h: int = 1, exogenas=None) -> np.ndarray:
         """Scores del pronóstico iterado a h pasos desde cada origen con historia completa.
 
         Parámetros
@@ -449,11 +442,13 @@ class FARBosq(ModeloFAR):
             Bloque contiguo de curvas en orden temporal, con n >= m.
         h : int, por defecto 1
             Horizonte del pronóstico, en pasos (días).
+        exogenas : pd.DataFrame o array-like (n + h, q) o None, por defecto None
+            Exógenas de los días de X y de los h siguientes; obligatorias si se ajustó con ellas.
 
         Devuelve
         --------
         np.ndarray (n - m + 1, d)
-            Scores pronosticados, un origen por fila.
+            Scores pronosticados (de X sin el efecto de las exógenas), un origen por fila.
 
         Restricciones
         -------------
@@ -465,14 +460,10 @@ class FARBosq(ModeloFAR):
             raise RuntimeError("Ajustar el modelo antes de predecir.")
         if h < 1:
             raise ValueError("h debe ser >= 1.")
-        L = self.rezagos_
-        S = self._estado(self.proyectar(X))
-        for _ in range(h):
-            nuevo = sum(S[:, i - 1] @ self.A_[i].T for i in L)
-            S = np.concatenate([nuevo[:, None], S[:, :-1]], axis=1)
-        return S[:, 0]
+        U, _ = self._separar_exogenas(curvas(X, self.tau.size), h, exogenas)
+        return self._iterar_scores(self.proyectar(U), h)
 
-    def predecir(self, X, h: int = 1) -> np.ndarray:
+    def predecir(self, X, h: int = 1, exogenas=None) -> np.ndarray:
         """Pronóstico iterado a h pasos desde cada origen con historia completa.
 
         Parámetros
@@ -481,6 +472,8 @@ class FARBosq(ModeloFAR):
             Bloque contiguo de curvas en orden temporal, con n >= m.
         h : int, por defecto 1
             Horizonte del pronóstico, en pasos (días).
+        exogenas : pd.DataFrame o array-like (n + h, q) o None, por defecto None
+            Exógenas de los días de X y de los h siguientes; obligatorias si se ajustó con ellas.
 
         Devuelve
         --------
@@ -492,7 +485,9 @@ class FARBosq(ModeloFAR):
         - Las de `predecir_scores`: modelo ajustado, h >= 1 y al menos m curvas.
         - El pronóstico vive en mu más el espacio de las d autofunciones.
         """
-        return self.reconstruir(self.predecir_scores(X, h))
+        scores = self.predecir_scores(X, h, exogenas)
+        return self.reconstruir(scores) if exogenas is None else (
+            self.reconstruir(scores) + self.efecto_exogenas(exogenas)[self.m - 1 + h:])
 
     # ---------- diagnostico ----------
     def radio_espectral(self) -> float:
@@ -564,10 +559,11 @@ class FARBosq(ModeloFAR):
         return float(np.sqrt(num / den))
 
 
-def ajustar_bosq(X, dominio, rezagos=1, componentes="prediccion", **validacion) -> FARBosq:
+def ajustar_bosq(X, dominio, rezagos=1, componentes="prediccion", exogenas=None,
+                 **validacion) -> FARBosq:
     """Construye y ajusta un `FARBosq` en un paso.
 
-    Equivale a `FARBosq(dominio, rezagos, componentes, **validacion).ajustar(X)`.
+    Equivale a `FARBosq(dominio, rezagos, componentes, **validacion).ajustar(X, exogenas)`.
 
     Parámetros
     ----------
@@ -579,6 +575,8 @@ def ajustar_bosq(X, dominio, rezagos=1, componentes="prediccion", **validacion) 
         Rezagos del modelo: un entero p usa 1..p; una lista, sólo ésos.
     componentes : int, float o "prediccion", por defecto 'prediccion'
         Regla de truncamiento (ver `FARBosq`).
+    exogenas : pd.DataFrame o array-like (T, q) o None, por defecto None
+        Variables exógenas de los mismos días que X.
     **validacion : dict
         max_componentes, frac_val, pliegues, h_val y pliegue.
 
@@ -591,4 +589,4 @@ def ajustar_bosq(X, dominio, rezagos=1, componentes="prediccion", **validacion) 
     -------------
     - Las de `FARBosq` y `FARBosq.ajustar`.
     """
-    return FARBosq(dominio, rezagos, componentes, **validacion).ajustar(X)
+    return FARBosq(dominio, rezagos, componentes, **validacion).ajustar(X, exogenas)

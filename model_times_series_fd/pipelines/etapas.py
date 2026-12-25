@@ -527,7 +527,7 @@ def evaluar_modelos(modelos: dict, X, i_ini: int, tau, horizontes=(1,),
                     nivel: float = 0.95, w: int | None = 30,
                     estacional=None, bandas=("puntual", "simultaneo"), pesos_tau=None,
                     observado=None, calibracion: str = "entrenamiento",
-                    opciones_calibracion: dict | None = None) -> dict:
+                    opciones_calibracion: dict | None = None, exogenas=None) -> dict:
     """Pronóstico de la prueba con cada modelo ya ajustado y sus métricas.
 
     Con `estacional` (T, G) los modelos se ajustaron sobre X - estacional: se pronostica esa serie
@@ -565,6 +565,8 @@ def evaluar_modelos(modelos: dict, X, i_ini: int, tau, horizontes=(1,),
         Errores con que se calibran las bandas (ver `ModeloFAR.intervalos`).
     opciones_calibracion : dict o None, por defecto None
         Opciones de `ModeloFAR.residuos_validacion`: frac_val, pliegues y pliegue.
+    exogenas : pd.DataFrame o array-like (T, q) o None, por defecto None
+        Exógenas de los mismos días que X; sólo las usan los modelos ajustados con ellas.
 
     Devuelve
     --------
@@ -594,7 +596,8 @@ def evaluar_modelos(modelos: dict, X, i_ini: int, tau, horizontes=(1,),
         E = mod.errores_calibracion(horizontes, calibracion, **(opciones_calibracion or {}))
         for h in horizontes:
             for banda in bandas:
-                pred, li, ls = pronostico_modelo(mod, Z, i_ini, h, nivel, banda, E[h], calibracion)
+                pred, li, ls = pronostico_modelo(mod, Z, i_ini, h, nivel, banda, E[h], calibracion,
+                                                 exogenas)
                 pron[(nombre, h, banda)] = (pred + s_p, li + s_p, ls + s_p)
     return evaluar_pronosticos(pron, X, i_ini, dom, nivel, w, observado=observado)
 
