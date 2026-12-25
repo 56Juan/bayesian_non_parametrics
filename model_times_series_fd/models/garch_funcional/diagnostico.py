@@ -2,19 +2,49 @@
 
 Funciones
 ---------
+- `perdida_qlike(Y, S2, tau, ...)`: calcula la QLIKE funcional de cada día.
 - `qlike_f(Y_obs, S2, tau, ...)`: calcula la QLIKE funcional media, la pérdida para comparar
   varianzas.
-- `ljung_box(x, ...)`: prueba la autocorrelación de una serie escalar.
+
+`ljung_box` es la de `fit.pruebas`; se deja importable desde aquí.
 """
 
 from __future__ import annotations
 
 import numpy as np
-from scipy.stats import chi2
 
+from ...fit.pruebas import ljung_box
 from ...utils.quadrature import pesos_normalizados
 
-__all__ = ["qlike_f", "ljung_box"]
+__all__ = ["perdida_qlike", "qlike_f", "ljung_box"]
+
+
+def perdida_qlike(Y, S2, tau, pesos_tau=None) -> np.ndarray:
+    """QLIKE funcional por día: ∫ (y² / σ² + log σ²) dτ.
+
+    Parámetros
+    ----------
+    Y : array-like (n, G)
+        Curvas de innovación.
+    S2 : array-like (n, G)
+        Varianza condicional, alineada con Y.
+    tau : array-like (G,) o Dominio
+        Grilla de τ, o el `Dominio` que ya trae su ponderación.
+    pesos_tau : array-like (G,) o None, por defecto None
+        Ponderación no negativa de las regiones de τ; None es uniforme.
+
+    Devuelve
+    --------
+    np.ndarray (n,)
+        Pérdida de cada día; menor es mejor.
+
+    Restricciones
+    -------------
+    - S2 estrictamente positiva; no se valida (da infinito o NaN).
+    """
+    w = pesos_normalizados(tau, pesos_tau)
+    Y, S2 = np.atleast_2d(Y), np.atleast_2d(S2)
+    return (Y**2 / S2 + np.log(S2)) @ w
 
 
 def qlike_f(Y_obs, S2, tau, pesos_tau=None) -> float:
@@ -44,34 +74,4 @@ def qlike_f(Y_obs, S2, tau, pesos_tau=None) -> float:
     - `pesos_tau` debe tener un valor no negativo por punto, y no se acepta junto con un `Dominio`
       (ValueError).
     """
-    Y, S2 = np.atleast_2d(Y_obs), np.atleast_2d(S2)
-    w = pesos_normalizados(tau, pesos_tau)
-    return float(((Y**2 / S2 + np.log(S2)) @ w).mean())
-
-
-def ljung_box(x, rezagos: int = 10) -> tuple[float, float]:
-    """Prueba de Ljung-Box de autocorrelación de una serie escalar.
-
-    Parámetros
-    ----------
-    x : array-like (n,)
-        Serie en orden temporal; se centra internamente.
-    rezagos : int, por defecto 10
-        Número de autocorrelaciones que se prueban a la vez.
-
-    Devuelve
-    --------
-    tuple[float, float]
-        (Q, p-valor), con una ji-cuadrado de `rezagos` grados de libertad.
-
-    Restricciones
-    -------------
-    - 1 <= rezagos < n; aquí no se valida (la versión de `fit.pruebas` sí).
-    - Una serie constante o con NaN da un resultado NaN.
-    """
-    x = np.asarray(x, dtype=float) - np.mean(x)
-    n = x.size
-    den = float(x @ x)
-    rho = np.array([x[k:] @ x[:-k] / den for k in range(1, rezagos + 1)])
-    Q = n * (n + 2) * np.sum(rho**2 / (n - np.arange(1, rezagos + 1)))
-    return float(Q), float(chi2.sf(Q, rezagos))
+    return float(perdida_qlike(Y_obs, S2, tau, pesos_tau).mean())

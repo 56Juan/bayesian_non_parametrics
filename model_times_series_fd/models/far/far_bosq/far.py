@@ -356,6 +356,20 @@ class FARBosq(ModeloFAR):
                        max_componentes=self.max_componentes, pliegue=self._pliegue,
                        **self._validacion)
 
+    def _replica(self) -> "FARBosq":
+        """Copia sin ajustar con el d ya resuelto, para `residuos_validacion`.
+
+        Devuelve
+        --------
+        FARBosq
+            Modelo nuevo con `componentes = d_`.
+
+        Restricciones
+        -------------
+        - El modelo debe estar ajustado.
+        """
+        return FARBosq(self.dominio, self.rezagos_, self.d_)
+
     def _estimador(self) -> str:
         """Nombre del estimador del operador, para `resumen`.
 

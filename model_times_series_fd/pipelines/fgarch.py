@@ -20,7 +20,6 @@ Funciones
   funciones.
 - `candidatos_fgarch(Ms, ...)`: arma la lista de candidatos (base, M, estimador) para
   `validar_varianza`.
-- `perdida_qlike(Y, S2, tau, ...)`: calcula la QLIKE funcional de cada día.
 - `validar_varianza(Y_ent, tau, candidatos, ...)`: calcula la QLIKE de validación hacia adelante de
   cada candidato y de las referencias.
 - `finalistas(tabla, Y_ent, tau, ...)`: reajusta con todo el entrenamiento el mejor M de cada
@@ -44,11 +43,12 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from ..analisis.transformaciones import TRANSFORMACIONES, transformar
 from ..fit.metricas import evaluar, evaluar_ventanas
 from ..fit.pruebas import diebold_mariano
 from ..models.far.comun import bloques_de_validacion
 from ..models.far.far_bosq import FARBosq
-from ..models.garch_funcional import EWMAFuncional, FGARCH11, VarianzaConstante
+from ..models.garch_funcional import EWMAFuncional, FGARCH11, VarianzaConstante, perdida_qlike
 from ..utils.quadrature import como_dominio
 from .etapas import construir_base, estacionalidad_semanal, ljung_box_residuos
 from .pronostico import pronostico_modelo
@@ -58,41 +58,8 @@ __all__ = ["TRANSFORMACIONES", "BASES_FGARCH", "transformar", "innovaciones_medi
            "perdida_qlike", "evaluar_varianza", "pruebas_dm_qlike", "ljung_box_estandarizados",
            "guardar_pronosticos_varianza"]
 
-TRANSFORMACIONES = (None, "log")
 BASES_FGARCH = ("bspline", "tramos", "fourier", "splinet", "wavelet", "fpca")
 _NO_NEGATIVAS = ("bspline", "tramos")
-
-
-# ---------------------------------------------------------------- 1. transformación
-
-def transformar(X, transformacion: str | None = None) -> np.ndarray:
-    """Transformación punto a punto de las curvas; no hay look-ahead.
-
-    Parámetros
-    ----------
-    X : array-like (T, G)
-        Curvas en la escala original.
-    transformacion : {None, "log"}, por defecto None
-        None deja X sin cambios; "log" es el logaritmo natural.
-
-    Devuelve
-    --------
-    np.ndarray (T, G)
-        Curvas transformadas, siempre una copia.
-
-    Restricciones
-    -------------
-    - "log" exige X > 0 (ValueError); otra transformación da ValueError.
-    - Los NaN se conservan.
-    """
-    X = np.asarray(X, dtype=float)
-    if transformacion is None:
-        return X.copy()
-    if transformacion == "log":
-        if np.any(X <= 0):
-            raise ValueError("Hay valores <= 0: el logaritmo no está definido.")
-        return np.log(X)
-    raise ValueError(f"transformacion debe ser una de {TRANSFORMACIONES}; recibido {transformacion!r}.")
 
 
 # ---------------------------------------------------------------- 2. modelo de media
@@ -240,34 +207,6 @@ def candidatos_fgarch(Ms: dict, estimadores=("mco", "qml")) -> list[dict]:
                 continue
             out += [{"base": base, "M": int(M), "estimador": est} for M in lista]
     return out
-
-
-def perdida_qlike(Y, S2, tau, pesos_tau=None) -> np.ndarray:
-    """QLIKE funcional por día: ∫ (y² / σ² + log σ²) dτ.
-
-    Parámetros
-    ----------
-    Y : array-like (n, G)
-        Curvas de innovación.
-    S2 : array-like (n, G)
-        Varianza condicional, alineada con Y.
-    tau : array-like (G,) o Dominio
-        Grilla de τ, o el `Dominio` que ya trae su ponderación.
-    pesos_tau : array-like (G,) o None, por defecto None
-        Ponderación no negativa de las regiones de τ; None es uniforme.
-
-    Devuelve
-    --------
-    np.ndarray (n,)
-        Pérdida de cada día; menor es mejor.
-
-    Restricciones
-    -------------
-    - S2 estrictamente positiva; no se valida (da infinito o NaN).
-    """
-    w = como_dominio(tau, pesos_tau).w
-    Y, S2 = np.atleast_2d(Y), np.atleast_2d(S2)
-    return (Y**2 / S2 + np.log(S2)) @ w
 
 
 def _ajustar(c: dict, dom, Y, opciones):

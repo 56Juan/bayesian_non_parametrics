@@ -49,7 +49,7 @@ def alinear(n: int, i_ini: int, h: int, m: int = 1) -> slice:
 
 
 def pronostico_modelo(modelo, X, i_ini: int, h: int = 1, nivel: float | None = None,
-                      tipo: str = "puntual", residuos=None):
+                      tipo: str = "puntual", residuos=None, calibracion: str = "entrenamiento"):
     """Pronóstico de los días de prueba con un modelo ya ajustado, con o sin banda.
 
     El pronóstico del día j a horizonte h usa sólo las filas hasta j - h.
@@ -69,7 +69,9 @@ def pronostico_modelo(modelo, X, i_ini: int, h: int = 1, nivel: float | None = N
     tipo : {"puntual", "simultaneo"}, por defecto 'puntual'
         Tipo de banda.
     residuos : array-like (n_e, G) o None, por defecto None
-        Residuos para calibrar; None usa los de entrenamiento.
+        Errores ya calculados para calibrar; None los calcula según `calibracion`.
+    calibracion : {"entrenamiento", "validacion"}, por defecto 'entrenamiento'
+        Errores con que se calibra la banda (ver `ModeloFAR.intervalos`).
 
     Devuelve
     --------
@@ -87,7 +89,7 @@ def pronostico_modelo(modelo, X, i_ini: int, h: int = 1, nivel: float | None = N
         pred = modelo.predecir(X[s], h)
         li = ls = None
     else:
-        pred, li, ls = modelo.intervalos(X[s], h, nivel, tipo, residuos)
+        pred, li, ls = modelo.intervalos(X[s], h, nivel, tipo, residuos, calibracion)
     if pred.shape[0] != X.shape[0] - i_ini:
         raise RuntimeError("Desalineacion entre pronosticos y dias de prueba.")
     return pred, li, ls

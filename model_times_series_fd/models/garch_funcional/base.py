@@ -3,10 +3,6 @@
 Todo modelo entrega sigma^2_{t+h | t}(tau) con informacion hasta t y bandas
 0 + sigma * cuantiles de eps = y / sigma, calibrados en entrenamiento.
 
-Funciones
----------
-- `curvas(Y, G)`: valida Y como matriz (n, G) de floats; una curva suelta (G,) pasa a (1, G).
-
 Clases
 ------
 - `ModeloVarianza`: interfaz común de los modelos de varianza condicional funcional.
@@ -21,36 +17,11 @@ from __future__ import annotations
 
 import numpy as np
 
+from ...fit.bandas import limites_banda
+from ...utils.curvas import curvas
 from ...utils.quadrature import como_dominio
 
 __all__ = ["ModeloVarianza", "curvas"]
-
-
-def curvas(Y, G: int) -> np.ndarray:
-    """Y como matriz (n, G) de floats; una curva suelta (G,) pasa a (1, G).
-
-    Parámetros
-    ----------
-    Y : array-like (n, G) o (G,)
-        Curvas a validar.
-    G : int
-        Puntos de la grilla.
-
-    Devuelve
-    --------
-    np.ndarray (n, G)
-        Las curvas como floats.
-
-    Restricciones
-    -------------
-    - ValueError si el número de columnas no es G. No revisa NaN ni infinitos.
-    """
-    Y = np.asarray(Y, dtype=float)
-    if Y.ndim == 1:
-        Y = Y[None, :]
-    if Y.ndim != 2 or Y.shape[1] != G:
-        raise ValueError(f"Y debe ser (n, {G}); recibido {Y.shape}.")
-    return Y
 
 
 class ModeloVarianza:
@@ -213,17 +184,6 @@ class ModeloVarianza:
         """
         if self.E_ent_ is None:
             raise RuntimeError("Ajustar el modelo antes de pedir intervalos.")
-        if not 0 < nivel < 1:
-            raise ValueError("nivel debe estar en (0, 1).")
+        lo, hi = limites_banda(self.E_ent_, nivel, tipo)
         sd = np.sqrt(self.pronostico_varianza(Y, h, Z))
-        E, a = self.E_ent_, 1.0 - nivel
-        if tipo == "puntual":
-            lo, hi = np.quantile(E, [a / 2, 1 - a / 2], axis=0)
-        elif tipo == "simultaneo":
-            m = E.mean(axis=0)
-            s = np.maximum(E.std(axis=0, ddof=1), 1e-12)
-            c = np.quantile(np.max(np.abs(E - m) / s, axis=1), nivel)
-            lo, hi = m - c * s, m + c * s
-        else:
-            raise ValueError("tipo debe ser 'puntual' o 'simultaneo'.")
         return np.zeros_like(sd), sd * lo, sd * hi

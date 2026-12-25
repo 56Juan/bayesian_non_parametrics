@@ -346,10 +346,12 @@ def picp(X_obs, li, ls) -> float:
     - Todas las matrices deben tener la misma forma; si no, ValueError. Una curva suelta (G,) se
       trata como (1, G).
     - Todos los puntos pesan igual: no usa cuadratura.
-    - Un NaN en cualquiera de las matrices cuenta como punto no cubierto.
+    - Con un NaN en cualquiera de las matrices devuelve NaN, como las demás métricas.
     """
     y, L, U = _2d(X_obs), _2d(li), _2d(ls)
     _chequear(y, L, U)
+    if np.isnan(y).any() or np.isnan(L).any() or np.isnan(U).any():
+        return float("nan")
     return float(((y >= L) & (y <= U)).mean())
 
 
@@ -376,10 +378,12 @@ def picp_simultaneo(X_obs, li, ls) -> float:
     -------------
     - Todas las matrices deben tener la misma forma; si no, ValueError. Una curva suelta (G,) se
       trata como (1, G).
-    - Un NaN en cualquiera de las matrices cuenta como punto no cubierto.
+    - Con un NaN en cualquiera de las matrices devuelve NaN, como las demás métricas.
     """
     y, L, U = _2d(X_obs), _2d(li), _2d(ls)
     _chequear(y, L, U)
+    if np.isnan(y).any() or np.isnan(L).any() or np.isnan(U).any():
+        return float("nan")
     return float(((y >= L) & (y <= U)).all(axis=1).mean())
 
 

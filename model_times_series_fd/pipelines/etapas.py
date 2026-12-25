@@ -18,6 +18,7 @@ Funciones
   y K.
 - `representar(X, tau, i_ini, ...)`: representa las curvas en una base, con K fijo o elegido por
   GCV.
+- `media_semanal(X, dias)`: calcula la curva media de cada día de la semana.
 - `estacionalidad_semanal(X, unidades, i_ini)`: asigna a cada fila la curva media de entrenamiento
   de su día de la semana.
 - `evaluar_modelos(modelos, X, i_ini, tau, ...)`: pronostica la prueba con cada modelo ya ajustado
@@ -25,6 +26,10 @@ Funciones
 - `evaluar_pronosticos(pronosticos, X, i_ini, tau, ...)`: calcula las métricas de pronósticos ya
   hechos.
 - `unir_evaluaciones(*evs)`: junta evaluaciones de la misma prueba (p. ej. con y sin `estacional`).
+- `unir_bases(evs, tau, ...)`: junta evaluaciones de distintas bases contra la serie observada.
+- `separar_errores(ev, tau, ...)`: separa el error de cada modelo en el de la base y el del
+  pronóstico.
+- `evaluar_en_original(ev, tau, ...)`: rehace la evaluación en la escala original de la serie.
 - `resumen_por_horizonte(ev, ...)`: tabula las métricas por (h, modelo), con algunas relativas a
   una referencia.
 - `pruebas_dm(ev, modelo, ...)`: aplica Diebold-Mariano a un modelo contra cada rival, por h.
@@ -58,13 +63,15 @@ from ..bases.splinets import BaseSplinet
 from ..bases.tramos import BaseTramos
 from ..bases.wavelets import BaseWavelet
 from ..bases.suavizado import elegir_K
-from ..fit.metricas import evaluar, evaluar_ventanas
+from ..analisis.transformaciones import a_escala_original
+from ..fit.metricas import descomponer_rmse, evaluar, evaluar_separado, evaluar_ventanas
 from ..fit.pruebas import diebold_mariano, ljung_box
 from ..utils.quadrature import como_dominio
 from .pronostico import pronostico_modelo
 
 __all__ = ["CorreccionSemanal", "guardar_configuracion", "guardar_modelos", "guardar_pronosticos", "nivel_wavelet", "construir_base", "comparar_bases",
-           "representar", "estacionalidad_semanal", "evaluar_modelos", "evaluar_pronosticos", "unir_evaluaciones",
+           "representar", "media_semanal", "estacionalidad_semanal", "evaluar_modelos", "evaluar_pronosticos", "unir_evaluaciones",
+           "unir_bases", "separar_errores", "evaluar_en_original",
            "resumen_por_horizonte", "pruebas_dm", "resumen_principal", "elegir_principales",
            "filtrar_dias", "ljung_box_residuos"]
 
@@ -390,6 +397,30 @@ def representar(X, tau, i_ini: int, base: str | None = "bspline", K: int | None 
 
 # ---------------------------------------------------------------- 4. entrenamiento
 
+def media_semanal(X, dias) -> np.ndarray:
+    """Curva media de cada día de la semana.
+
+    Parámetros
+    ----------
+    X : np.ndarray (n, G)
+        Curvas con que se estima, una por fila.
+    dias : np.ndarray de int (n,)
+        Día de la semana de cada curva, 0 = lunes.
+
+    Devuelve
+    --------
+    np.ndarray (7, G)
+        Una fila por día de la semana.
+
+    Restricciones
+    -------------
+    - Las curvas deben cubrir los siete días de la semana (ValueError).
+    """
+    if np.unique(dias).size < 7:
+        raise ValueError("Faltan días de la semana: no se puede estimar la media semanal.")
+    return np.stack([X[dias == d].mean(axis=0) for d in range(7)])
+
+
 def estacionalidad_semanal(X, unidades, i_ini: int) -> np.ndarray:
     """A cada fila, la curva media de entrenamiento de su día de la semana.
 
@@ -410,15 +441,14 @@ def estacionalidad_semanal(X, unidades, i_ini: int) -> np.ndarray:
     Restricciones
     -------------
     - `unidades` y X del mismo largo (ValueError).
-    - El entrenamiento debe tener los siete días de la semana; si falta uno, sus filas quedan NaN.
+    - El entrenamiento debe tener los siete días de la semana (ValueError).
     - Sólo usa las filas < i_ini para estimar; el resto únicamente se transforma.
     """
     X = np.asarray(X, dtype=float)
     dia = pd.DatetimeIndex(unidades).dayofweek.to_numpy()
     if dia.size != X.shape[0]:
         raise ValueError("unidades y X deben tener el mismo largo.")
-    mu = np.stack([X[:i_ini][dia[:i_ini] == d].mean(axis=0) for d in range(7)])
-    return mu[dia]
+    return media_semanal(X[:i_ini], dia[:i_ini])[dia]
 
 
 class CorreccionSemanal:
@@ -486,7 +516,7 @@ class CorreccionSemanal:
 
         Restricciones
         -------------
-        - Las filas < a deben cubrir los siete días de la semana; si no, hay NaN.
+        - Las filas < a deben cubrir los siete días de la semana (ValueError).
         """
         return self.S - estacionalidad_semanal(self.X, self.unidades, int(a))
 
@@ -496,12 +526,13 @@ class CorreccionSemanal:
 def evaluar_modelos(modelos: dict, X, i_ini: int, tau, horizontes=(1,),
                     nivel: float = 0.95, w: int | None = 30,
                     estacional=None, bandas=("puntual", "simultaneo"), pesos_tau=None,
-                    observado=None) -> dict:
+                    observado=None, calibracion: str = "entrenamiento",
+                    opciones_calibracion: dict | None = None) -> dict:
     """Pronóstico de la prueba con cada modelo ya ajustado y sus métricas.
 
     Con `estacional` (T, G) los modelos se ajustaron sobre X - estacional: se pronostica esa serie
     y se le suma `estacional` antes de evaluar contra X. El pronóstico a h pasos es iterado y las
-    bandas son cuantiles de los residuos de entrenamiento a cada h (`ModeloFAR.intervalos`).
+    bandas son cuantiles de los errores a cada h, según `calibracion` (`ModeloFAR.intervalos`).
 
     X es la curva representada: sirve para comparar modelos de una misma base. `observado`, la
     serie sin representar (c.X), es el objetivo común para comparar entre bases.
@@ -530,6 +561,10 @@ def evaluar_modelos(modelos: dict, X, i_ini: int, tau, horizontes=(1,),
         Ponderación no negativa de las regiones de τ; None es uniforme.
     observado : array-like (T, G) o None, por defecto None
         Serie observada sin representar.
+    calibracion : {"entrenamiento", "validacion"}, por defecto 'entrenamiento'
+        Errores con que se calibran las bandas (ver `ModeloFAR.intervalos`).
+    opciones_calibracion : dict o None, por defecto None
+        Opciones de `ModeloFAR.residuos_validacion`: frac_val, pliegues y pliegue.
 
     Devuelve
     --------
@@ -543,6 +578,8 @@ def evaluar_modelos(modelos: dict, X, i_ini: int, tau, horizontes=(1,),
     -------------
     - `estacional` y `observado` deben tener la forma de X (ValueError).
     - `estacional` debe estar estimado sólo con las filas < i_ini.
+    - Con `estacional` y calibracion="validacion", pasar en `opciones_calibracion` el `pliegue`
+      (`CorreccionSemanal`); si no, la media semanal de cada bloque usa días posteriores.
     - Todos los modelos deben haberse ajustado sobre la misma serie; si no, evaluar por separado y
       usar `unir_evaluaciones`.
     """
@@ -554,9 +591,10 @@ def evaluar_modelos(modelos: dict, X, i_ini: int, tau, horizontes=(1,),
     Z, s_p = X - S, S[i_ini:]
     pron = {}
     for nombre, mod in modelos.items():
+        E = mod.errores_calibracion(horizontes, calibracion, **(opciones_calibracion or {}))
         for h in horizontes:
             for banda in bandas:
-                pred, li, ls = pronostico_modelo(mod, Z, i_ini, h, nivel, banda)
+                pred, li, ls = pronostico_modelo(mod, Z, i_ini, h, nivel, banda, E[h], calibracion)
                 pron[(nombre, h, banda)] = (pred + s_p, li + s_p, ls + s_p)
     return evaluar_pronosticos(pron, X, i_ini, dom, nivel, w, observado=observado)
 
@@ -664,6 +702,147 @@ def unir_evaluaciones(*evs) -> dict:
     return ev
 
 
+def unir_bases(evs: dict, tau, nivel: float = 0.95, w: int | None = None, pesos_tau=None) -> dict:
+    """Junta evaluaciones hechas con distintas bases, todas contra la serie observada.
+
+    Cada base tiene su propia curva representada, así que los errores contra ella no se comparan
+    entre bases; el objetivo común es la serie observada. El resultado es una evaluación corriente,
+    con `obs` la serie observada y los modelos llamados "modelo|base", que sirve para
+    `resumen_por_horizonte`, `pruebas_dm`, `filtrar_dias` y los gráficos.
+
+    Parámetros
+    ----------
+    evs : dict[str, dict]
+        {base: evaluación}, todas hechas con `observado`.
+    tau : array-like (G,) o Dominio
+        Grilla de τ, o el `Dominio` que ya trae su ponderación.
+    nivel : float, por defecto 0.95
+        Cobertura nominal de las bandas, en (0, 1).
+    w : int o None, por defecto None
+        Largo de las ventanas móviles, en días; None no las calcula.
+    pesos_tau : array-like (G,) o None, por defecto None
+        Ponderación no negativa de las regiones de τ; None es uniforme.
+
+    Devuelve
+    --------
+    dict
+        Con las claves de `evaluar_pronosticos`, sin las de `observado`.
+
+    Restricciones
+    -------------
+    - ValueError si alguna no trae la serie observada, o si no comparten serie y días.
+    - Para lo relativo a la persistencia hay que decir de qué base: `relativo_a="persistencia|b"`
+      en `resumen_por_horizonte`; en `resumen_principal` esa columna queda NaN.
+    """
+    if not evs:
+        raise ValueError("No hay evaluaciones que unir.")
+    for ev in evs.values():
+        _contra(ev, True)
+    ref = next(iter(evs.values()))
+    if any(e["i_ini"] != ref["i_ini"] or not np.array_equal(e["obs_observado"], ref["obs_observado"])
+           for e in evs.values()):
+        raise ValueError("Las evaluaciones no comparten la serie observada.")
+    pron = {(f"{m}|{base}", h, b): v for base, e in evs.items()
+            for (m, h, b), v in e["pronosticos"].items()}
+    ev = evaluar_pronosticos(pron, ref["obs_observado"], 0, tau, nivel, w, pesos_tau)
+    ev["i_ini"] = ref["i_ini"]
+    return ev
+
+
+def separar_errores(ev: dict, tau, banda: str = "puntual", nivel: float = 0.95,
+                    pesos_tau=None) -> pd.DataFrame:
+    """Cuánto del error de cada modelo es de la base y cuánto del pronóstico.
+
+    Aplica `fit.metricas.evaluar_separado` y `descomponer_rmse` a cada (modelo, h).
+
+    Parámetros
+    ----------
+    ev : dict
+        Evaluación hecha con `observado`.
+    tau : array-like (G,) o Dominio
+        Grilla de τ, o el `Dominio` que ya trae su ponderación.
+    banda : {"puntual", "simultaneo"}, por defecto 'puntual'
+        Tipo de banda.
+    nivel : float, por defecto 0.95
+        Cobertura nominal de la banda, en (0, 1).
+    pesos_tau : array-like (G,) o None, por defecto None
+        Ponderación no negativa de las regiones de τ; None es uniforme.
+
+    Devuelve
+    --------
+    pd.DataFrame
+        Índice (h, modelo, metrica); columnas "base" (observado contra representado), "modelo"
+        (representado contra pronóstico), "total" (observado contra pronóstico) y "delta" = total -
+        modelo. En rmse_f, además, "prop_base" y "prop_modelo", la parte del error cuadrático total
+        de cada uno; en las demás métricas son NaN.
+
+    Restricciones
+    -------------
+    - ValueError si la evaluación no se hizo con la serie observada.
+    - Las bandas se calibran contra la curva representada: su cobertura en "total" no incluye el
+      error de la base.
+    - prop_base + prop_modelo = 1 sólo si el término cruzado es nulo.
+    """
+    _contra(ev, True)
+    dom = como_dominio(tau, pesos_tau)
+    O, R, partes = ev["obs_observado"], ev["obs"], []
+    for (nombre, h, b), (pred, li, ls) in ev["pronosticos"].items():
+        if b != banda:
+            continue
+        d = evaluar_separado(O, R, pred, dom, li, ls, nivel)
+        rep = descomponer_rmse(O, R, pred, dom)
+        for c in ("prop_base", "prop_modelo"):
+            d[c] = np.nan
+            d.loc["rmse_f", c] = rep[c]
+        partes.append(d.reset_index().assign(h=h, modelo_=nombre))
+    if not partes:
+        raise ValueError(f"No hay pronósticos con banda {banda!r}.")
+    t = pd.concat(partes, ignore_index=True).set_index(["h", "modelo_", "metrica"])
+    return t.rename_axis(["h", "modelo", "metrica"])
+
+
+def evaluar_en_original(ev: dict, tau, transformacion: str = "log", nivel: float = 0.95,
+                        w: int | None = 30, pesos_tau=None) -> dict:
+    """La misma evaluación con todo devuelto a la escala original.
+
+    Destransforma los pronósticos, las bandas, la curva representada y la serie observada, y
+    vuelve a calcular las métricas en las unidades de la serie.
+
+    Parámetros
+    ----------
+    ev : dict
+        Evaluación en la escala del modelo.
+    tau : array-like (G,) o Dominio
+        Grilla de τ, o el `Dominio` que ya trae su ponderación.
+    transformacion : {None, "log"}, por defecto 'log'
+        La que se aplicó a la serie antes de modelar.
+    nivel : float, por defecto 0.95
+        Cobertura nominal de la banda, en (0, 1).
+    w : int o None, por defecto 30
+        Largo de las ventanas móviles, en días; None no las calcula. Se omiten si `ev` no las tiene.
+    pesos_tau : array-like (G,) o None, por defecto None
+        Ponderación no negativa de las regiones de τ; None es uniforme.
+
+    Devuelve
+    --------
+    dict
+        Con las mismas claves que `ev`, en la escala original.
+
+    Restricciones
+    -------------
+    - El pronóstico puntual pasa a ser una mediana, no una media (ver `a_escala_original`).
+    - La cobertura (picp) no cambia; las demás métricas quedan en las unidades de la serie y no se
+      comparan con las de la escala del modelo.
+    """
+    inv = lambda a: None if a is None else a_escala_original(a, transformacion)
+    pron = {k: tuple(inv(a) for a in v) for k, v in ev["pronosticos"].items()}
+    out = evaluar_pronosticos(pron, inv(ev["obs"]), 0, tau, nivel,
+                              None if ev["ventanas"] is None else w, pesos_tau,
+                              inv(ev.get("obs_observado")))
+    out.update({k: ev[k] for k in ("i_ini", "conservar") if k in ev})
+    return out
+
+
 def resumen_por_horizonte(ev: dict, metricas=("rmse_f", "mae_f", "winkler", "picp", "mpiw"),
                           banda: str = "puntual", relativo_a: str | None = "persistencia",
                           relativas=("rmse_f", "winkler"), tabla: str = "tabla") -> pd.DataFrame:
@@ -708,7 +887,34 @@ def resumen_por_horizonte(ev: dict, metricas=("rmse_f", "mae_f", "winkler", "pic
     return r
 
 
-def pruebas_dm(ev: dict, modelo: str, rivales=None, nucleo: str = "uniforme") -> pd.DataFrame:
+def _contra(ev: dict, observado: bool) -> tuple[pd.DataFrame, dict]:
+    """Tabla y pérdidas de una evaluación contra uno de sus dos objetivos.
+
+    Parámetros
+    ----------
+    ev : dict
+        Evaluación que devuelve `evaluar_modelos` o `evaluar_pronosticos`.
+    observado : bool
+        False, la curva representada; True, la serie observada.
+
+    Devuelve
+    --------
+    tuple[pd.DataFrame, dict]
+        (tabla de métricas, {(modelo, h): pérdida por día}).
+
+    Restricciones
+    -------------
+    - ValueError con `observado` si la evaluación no se hizo con la serie observada.
+    """
+    if not observado:
+        return ev["tabla"], ev["perdidas"]
+    if "tabla_observado" not in ev:
+        raise ValueError("La evaluación no tiene la serie observada: evaluar con `observado=`.")
+    return ev["tabla_observado"], ev["perdidas_observado"]
+
+
+def pruebas_dm(ev: dict, modelo: str, rivales=None, nucleo: str = "uniforme",
+               observado: bool = False) -> pd.DataFrame:
     """Diebold-Mariano (HLN) de un modelo contra cada rival, por h, sobre ||e_t||².
 
     Parámetros
@@ -721,6 +927,9 @@ def pruebas_dm(ev: dict, modelo: str, rivales=None, nucleo: str = "uniforme") ->
         Rivales; None usa todos los demás.
     nucleo : {"uniforme", "bartlett"}, por defecto 'uniforme'
         Núcleo de la varianza en Diebold-Mariano.
+    observado : bool, por defecto False
+        False usa los errores contra la curva representada (comparar modelos de una base); True,
+        contra la serie observada.
 
     Devuelve
     --------
@@ -733,8 +942,9 @@ def pruebas_dm(ev: dict, modelo: str, rivales=None, nucleo: str = "uniforme") ->
     - Las pérdidas deben ser de días consecutivos (ver `diebold_mariano`).
     - No corrige los p-valores por comparaciones múltiples.
     - Un modelo o rival que no está en `ev` se omite sin aviso.
+    - ValueError con `observado` si la evaluación no se hizo con la serie observada.
     """
-    P = ev["perdidas"]
+    P = _contra(ev, observado)[1]
     filas = []
     for (nom, h), L in P.items():
         if nom != modelo:
@@ -749,7 +959,7 @@ def pruebas_dm(ev: dict, modelo: str, rivales=None, nucleo: str = "uniforme") ->
 
 
 def resumen_principal(ev: dict, principal: str, gemelas: str = r"^T\d", banda: str = "puntual",
-                      nucleo: str = "uniforme") -> pd.DataFrame:
+                      nucleo: str = "uniforme", observado: bool = False) -> pd.DataFrame:
     """Resumen por horizonte del modelo principal contra la mejor gemela.
 
     La mejor gemela se elige en la prueba, por lo que es un rival conservador. El RMSE_F relativo
@@ -767,6 +977,9 @@ def resumen_principal(ev: dict, principal: str, gemelas: str = r"^T\d", banda: s
         Tipo de banda.
     nucleo : {"uniforme", "bartlett"}, por defecto 'uniforme'
         Núcleo de la varianza en Diebold-Mariano.
+    observado : bool, por defecto False
+        False usa los errores contra la curva representada (comparar modelos de una base); True,
+        contra la serie observada.
 
     Devuelve
     --------
@@ -777,9 +990,11 @@ def resumen_principal(ev: dict, principal: str, gemelas: str = r"^T\d", banda: s
     Restricciones
     -------------
     - KeyError si `principal` no está en la tabla.
+    - ValueError con `observado` si la evaluación no se hizo con la serie observada.
     - Sin gemelas o sin "persistencia", las columnas correspondientes quedan en None o NaN.
     """
-    t = ev["tabla"][ev["tabla"]["banda"] == banda]
+    tabla, perdidas = _contra(ev, observado)
+    t = tabla[tabla["banda"] == banda]
     filas = []
     for h, th in t.groupby("h"):
         th = th.set_index("modelo")
@@ -787,7 +1002,7 @@ def resumen_principal(ev: dict, principal: str, gemelas: str = r"^T\d", banda: s
         g = gem["rmse_f"].idxmin() if len(gem) else None
         ref = th["rmse_f"].get("persistencia", np.nan)
         fila = th.loc[principal]
-        est, p = (diebold_mariano(ev["perdidas"][(principal, h)], ev["perdidas"][(g, h)], h, nucleo)
+        est, p = (diebold_mariano(perdidas[(principal, h)], perdidas[(g, h)], h, nucleo)
                   if g is not None else (np.nan, np.nan))
         filas.append({"h": h, "rmse_f": fila["rmse_f"],
                       "rmse_f/persistencia": fila["rmse_f"] / ref,

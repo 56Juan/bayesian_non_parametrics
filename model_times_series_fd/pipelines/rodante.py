@@ -4,7 +4,7 @@ Para cada origen o (último día observado), cada modelo se ajusta con las `vent
 X[o - ventana + 1 : o + 1] y pronostica, iterado, o + 1 .. o + max(h). Los hiperparámetros
 (d, k, alpha, suavidad, rezagos) vienen fijos en `constructores`; en cada ventana sólo se
 reestiman los parámetros (media, FPCA, Psi, ...), la media semanal si `desestacionalizar` y las
-bandas (cuantiles de los residuos a h pasos de la misma ventana).
+bandas (cuantiles de los errores a h pasos dentro de la misma ventana).
 
 Se evalúan los días inicio..T-1, con inicio = ventana + max(h) - 1: todos los h sobre los mismos
 días, y ninguna ventana contiene su día objetivo ni uno posterior.
@@ -24,6 +24,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from .etapas import CorreccionSemanal, media_semanal
 from ..models.gemelas import Ingenuo, Media, T1Nivel, T2UltimoValor, T3PorPunto
 
 __all__ = ["inicio_rodante", "pronostico_rodante", "constructores_gemelas"]
@@ -51,33 +52,10 @@ def inicio_rodante(ventana: int, horizontes) -> int:
     return int(ventana) + max(horizontes) - 1
 
 
-def _media_semanal(W, dias) -> np.ndarray:
-    """Curva media de cada día de la semana en la ventana W.
-
-    Parámetros
-    ----------
-    W : np.ndarray (ventana, G)
-        Curvas de la ventana.
-    dias : np.ndarray de int (ventana,)
-        Día de la semana de cada curva, 0 = lunes.
-
-    Devuelve
-    --------
-    np.ndarray (7, G)
-        Una fila por día de la semana.
-
-    Restricciones
-    -------------
-    - La ventana debe tener los siete días de la semana (ValueError).
-    """
-    if np.unique(dias).size < 7:
-        raise ValueError("La ventana no tiene los siete días de la semana.")
-    return np.stack([W[dias == d].mean(axis=0) for d in range(7)])
-
-
 def pronostico_rodante(constructores: dict, X, unidades, ventana: int = 365, horizontes=(1,),
                        nivel: float = 0.95, bandas=("puntual", "simultaneo"),
-                       desestacionalizar: bool = False) -> dict:
+                       desestacionalizar: bool = False, calibracion: str = "entrenamiento",
+                       opciones_calibracion: dict | None = None) -> dict:
     """Pronóstico rodante con ventana fija: cada origen reajusta los modelos.
 
     Los hiperparámetros están fijos; en cada ventana se reestiman la media, el operador, la media
@@ -103,6 +81,11 @@ def pronostico_rodante(constructores: dict, X, unidades, ventana: int = 365, hor
         Tipos de banda: "puntual" y/o "simultaneo".
     desestacionalizar : bool, por defecto False
         True resta la media semanal de cada ventana.
+    calibracion : {"entrenamiento", "validacion"}, por defecto 'entrenamiento'
+        Errores con que se calibran las bandas (ver `ModeloFAR.intervalos`).
+    opciones_calibracion : dict o None, por defecto None
+        frac_val y pliegues de `ModeloFAR.residuos_validacion`. El `pliegue` de la media semanal se
+        arma solo en cada ventana.
 
     Devuelve
     --------
@@ -116,11 +99,13 @@ def pronostico_rodante(constructores: dict, X, unidades, ventana: int = 365, hor
     - `unidades` y X del mismo largo, ventana >= 2 y días suficientes para evaluar (ValueError).
     - Días contiguos y sin NaN: los rezagos se cuentan en filas.
     - Los hiperparámetros deben venir de datos anteriores a la evaluación.
-    - Ajusta cada modelo una vez por día evaluado: puede ser lento.
+    - Ajusta cada modelo una vez por día evaluado, y con calibracion="validacion" otras `pliegues`
+      veces: puede ser lento.
     """
     X = np.asarray(X, dtype=float)
     T, G = X.shape
-    dias = pd.DatetimeIndex(unidades).dayofweek.to_numpy()
+    u = pd.DatetimeIndex(unidades)
+    dias = u.dayofweek.to_numpy()
     if dias.size != T:
         raise ValueError("unidades y X deben tener el mismo largo.")
     H = sorted({int(h) for h in horizontes})
@@ -136,19 +121,21 @@ def pronostico_rodante(constructores: dict, X, unidades, ventana: int = 365, hor
             continue
         a = o - ventana + 1
         W = X[a:o + 1]
-        mu = None
+        mu, opc = None, dict(opciones_calibracion or {})
         if desestacionalizar:
-            mu = _media_semanal(W, dias[a:o + 1])
+            mu = media_semanal(W, dias[a:o + 1])
+            if calibracion == "validacion":
+                opc["pliegue"] = CorreccionSemanal(W, u[a:o + 1], ventana)
             W = W - mu[dias[a:o + 1]]
         for nom, construir in constructores.items():
             m = construir().ajustar(W)
             ultimas = W[-m.m:]
+            E = m.errores_calibracion(hs, calibracion, **opc)
             for h in hs:
                 j = o + h - ini
                 s = 0.0 if mu is None else mu[dias[o + h]]
-                E = m.residuos(m.X_ent_, h)
                 for b in bandas:
-                    p, li, ls = m.intervalos(ultimas, h, nivel, b, E)
+                    p, li, ls = m.intervalos(ultimas, h, nivel, b, E[h], calibracion)
                     P, LI, LS = pron[(nom, h, b)]
                     P[j], LI[j], LS[j] = p[0] + s, li[0] + s, ls[0] + s
     return {"pronosticos": pron, "i_ini": ini, "ventana": int(ventana)}

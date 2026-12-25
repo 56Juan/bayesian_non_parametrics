@@ -15,6 +15,8 @@ Funciones
   repetidos.
 - `bloques_de_validacion(n, ...)`: arma los bloques consecutivos de validación al final del
   entrenamiento.
+- `pronosticos_en_bloques(X, construir, bloques, hs, ...)`: pronostica fuera de muestra los días de
+  cada bloque.
 - `validar_por_prediccion(X, tau, construir, candidatos, ...)`: elige el candidato de menor RMSE_F
   de pronóstico en validación hacia adelante.
 - `seleccionar_por_validacion(X, dominio, construir, candidatos, ...)`: hace esa elección y la
@@ -26,9 +28,11 @@ from __future__ import annotations
 import numpy as np
 
 from ....fit.metricas import rmse_f
+from ....utils.curvas import curvas
 from .seleccion import Seleccion
 
-__all__ = ["bloques_de_validacion", "horizontes_validacion", "validar_por_prediccion",
+__all__ = ["bloques_de_validacion", "horizontes_validacion", "pronosticos_en_bloques",
+           "validar_por_prediccion",
            "seleccionar_por_validacion"]
 
 
@@ -108,6 +112,47 @@ def bloques_de_validacion(n: int, frac_val: float = 0.2, pliegues: int = 1) -> l
     return [(int(a), int(b)) for a, b in zip(bordes[:-1], bordes[1:])]
 
 
+def pronosticos_en_bloques(X, construir, bloques, hs, pliegue=None) -> dict:
+    """Pronósticos fuera de muestra de los días de cada bloque.
+
+    En cada bloque [a, b) el modelo se ajusta con las filas < a y pronostica, iterado, las del
+    bloque. Es la base de la elección de hiperparámetros y de los errores que calibran las bandas.
+
+    Parámetros
+    ----------
+    X : np.ndarray (n, G)
+        Curvas de entrenamiento en orden temporal.
+    construir : callable
+        Función sin argumentos que devuelve un modelo sin ajustar.
+    bloques : list[tuple[int, int]]
+        Los de `bloques_de_validacion`.
+    hs : iterable de int
+        Horizontes.
+    pliegue : callable o None, por defecto None
+        `pliegue(a)` (n, G) se suma a X en el bloque que empieza en a.
+
+    Devuelve
+    --------
+    dict
+        {h: (observado, pronóstico)}, cada uno con una fila por día de los bloques, en orden.
+
+    Restricciones
+    -------------
+    - ValueError si el modelo no se puede ajustar en algún bloque o falta historia para algún h.
+    """
+    obs, pred = {k: [] for k in hs}, {k: [] for k in hs}
+    for a, b in bloques:
+        Xa = X if pliegue is None else X + np.asarray(pliegue(a), dtype=float)[:X.shape[0]]
+        mod = construir().ajustar(Xa[:a])
+        for k in hs:
+            ini = a - k - getattr(mod, "m", 1) + 1
+            if ini < 0:
+                raise ValueError("Entrenamiento demasiado corto para este h.")
+            pred[k].append(mod.predecir(Xa[ini:b - k], k))
+            obs[k].append(Xa[a:b])
+    return {k: (np.vstack(obs[k]), np.vstack(pred[k])) for k in hs}
+
+
 def validar_por_prediccion(X, tau, construir, candidatos, h=1,
                            frac_val: float = 0.2, pliegues: int = 1, pesos_tau=None,
                            rtol: float = 1e-9, pliegue=None):
@@ -150,32 +195,22 @@ def validar_por_prediccion(X, tau, construir, candidatos, h=1,
     Restricciones
     -------------
     - Sólo debe recibir curvas de entrenamiento: con filas de prueba habría look-ahead.
+    - X sin NaN ni infinitos (ValueError).
     - Los candidatos que no se pueden ajustar o dan un error no finito se saltan; si ninguno sirve,
       ValueError.
     - Lo que se estime fuera del modelo debe entrar por `pliegue`, o la validación ve el futuro.
     """
     hs = horizontes_validacion(h)
-    X = np.asarray(X, dtype=float)
+    X = curvas(X, np.shape(X)[-1])
     bloques = bloques_de_validacion(X.shape[0], frac_val, pliegues)
-    Xs = {a: X if pliegue is None else X + np.asarray(pliegue(a), dtype=float)[:X.shape[0]]
-          for a, _ in bloques}
+    corr = None if pliegue is None else {a: pliegue(a) for a, _ in bloques}.__getitem__
     errores = {}
     for c in candidatos:
-        obs, pred = {k: [] for k in hs}, {k: [] for k in hs}
         try:
-            for a, b in bloques:
-                Xa = Xs[a]
-                mod = construir(c).ajustar(Xa[:a])
-                for k in hs:
-                    ini = a - k - getattr(mod, "m", 1) + 1
-                    if ini < 0:
-                        raise ValueError("Entrenamiento demasiado corto para este h.")
-                    pred[k].append(mod.predecir(Xa[ini:b - k], k))
-                    obs[k].append(Xa[a:b])
+            r = pronosticos_en_bloques(X, lambda: construir(c), bloques, hs, corr)
         except ValueError:
             continue
-        errores[c] = float(np.mean([rmse_f(np.vstack(obs[k]), np.vstack(pred[k]), tau, pesos_tau)
-                                    for k in hs]))
+        errores[c] = float(np.mean([rmse_f(o, p, tau, pesos_tau) for o, p in r.values()]))
     validos = {c: e for c, e in errores.items() if np.isfinite(e)}
     if not validos:
         raise ValueError("Ningún candidato es ajustable con este entrenamiento.")

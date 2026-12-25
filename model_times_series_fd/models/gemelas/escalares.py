@@ -223,6 +223,20 @@ class Media(_Escalar):
         """
         super().__init__(tau, pesos_tau, 1)
 
+    def _clon(self) -> "Media":
+        """Copia sin ajustar con la misma configuración.
+
+        Devuelve
+        --------
+        Media
+            Modelo nuevo, listo para `ajustar`.
+
+        Restricciones
+        -------------
+        - Comparte el `Dominio` con el original.
+        """
+        return Media(self.dominio)
+
     def ajustar(self, X) -> "Media":
         """Calcula la curva media de entrenamiento.
 
@@ -320,6 +334,20 @@ class Ingenuo(_Escalar):
         """
         super().__init__(tau, pesos_tau, int(estacion))
         self.estacion = int(estacion)
+
+    def _clon(self) -> "Ingenuo":
+        """Copia sin ajustar con la misma configuración.
+
+        Devuelve
+        --------
+        Ingenuo
+            Modelo nuevo, listo para `ajustar`.
+
+        Restricciones
+        -------------
+        - Comparte el `Dominio` con el original.
+        """
+        return Ingenuo(self.dominio, self.estacion)
 
     def ajustar(self, X) -> "Ingenuo":
         """Guarda las curvas de entrenamiento.
@@ -424,6 +452,20 @@ class T1Nivel(_Escalar):
         - ValueError si los rezagos o los pesos no son válidos.
         """
         super().__init__(tau, pesos_tau, rezagos)
+
+    def _clon(self) -> "T1Nivel":
+        """Copia sin ajustar con la misma configuración.
+
+        Devuelve
+        --------
+        T1Nivel
+            Modelo nuevo, listo para `ajustar`.
+
+        Restricciones
+        -------------
+        - Comparte el `Dominio` con el original.
+        """
+        return T1Nivel(self.dominio, self.rezagos_)
 
     def ajustar(self, X) -> "T1Nivel":
         """Estima el AR del nivel por MCO.
@@ -533,6 +575,20 @@ class T2UltimoValor(_Escalar):
         - ValueError si los rezagos o los pesos no son válidos.
         """
         super().__init__(tau, pesos_tau, rezagos)
+
+    def _clon(self) -> "T2UltimoValor":
+        """Copia sin ajustar con la misma configuración.
+
+        Devuelve
+        --------
+        T2UltimoValor
+            Modelo nuevo, listo para `ajustar`.
+
+        Restricciones
+        -------------
+        - Comparte el `Dominio` con el original.
+        """
+        return T2UltimoValor(self.dominio, self.rezagos_)
 
     def ajustar(self, X) -> "T2UltimoValor":
         """Estima la regresión de cada punto sobre el último valor y sus rezagos.
@@ -644,6 +700,20 @@ class T3PorPunto(_Escalar):
         - ValueError si los rezagos o los pesos no son válidos.
         """
         super().__init__(tau, pesos_tau, rezagos)
+
+    def _clon(self) -> "T3PorPunto":
+        """Copia sin ajustar con la misma configuración.
+
+        Devuelve
+        --------
+        T3PorPunto
+            Modelo nuevo, listo para `ajustar`.
+
+        Restricciones
+        -------------
+        - Comparte el `Dominio` con el original.
+        """
+        return T3PorPunto(self.dominio, self.rezagos_)
 
     def ajustar(self, X) -> "T3PorPunto":
         """Estima un AR por punto de la grilla.

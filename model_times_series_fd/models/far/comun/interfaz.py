@@ -27,7 +27,6 @@ línea. Con criterio "fijo" o "varianza", `seleccion_` se calcula la primera vez
 
 Funciones
 ---------
-- `curvas(X, G)`: valida X como matriz (n, G) de floats; una curva suelta (G,) pasa a (1, G).
 - `lista_rezagos(rezagos)`: normaliza la especificación de rezagos a una lista.
 
 Clases
@@ -45,8 +44,10 @@ Clases
     - `resumen()`: resume lo esencial del modelo ajustado.
     - `residuos(X, ...)`: calcula los residuos de pronóstico a h pasos sobre una secuencia
       contigua.
-    - `intervalos(X, ...)`: devuelve el pronóstico y su banda, con cuantiles de los residuos de
-      entrenamiento.
+    - `residuos_validacion(...)`: calcula los errores fuera de muestra dentro del entrenamiento.
+    - `errores_calibracion(horizontes, ...)`: reúne los errores que calibran las bandas de varios h.
+    - `intervalos(X, ...)`: devuelve el pronóstico y su banda, calibrada con errores de
+      entrenamiento o de validación.
 """
 
 from __future__ import annotations
@@ -56,37 +57,15 @@ from abc import ABC, abstractmethod
 import numpy as np
 import pandas as pd
 
+from ....fit.bandas import limites_banda
+from ....utils.curvas import curvas
 from ....utils.quadrature import como_dominio
-from .validacion import seleccionar_por_validacion
+from .validacion import (bloques_de_validacion, horizontes_validacion, pronosticos_en_bloques,
+                         seleccionar_por_validacion)
 
 __all__ = ["ModeloFAR", "curvas", "lista_rezagos"]
 
-
-def curvas(X, G: int) -> np.ndarray:
-    """X como matriz (n, G) de floats; una curva suelta (G,) pasa a (1, G).
-
-    Parámetros
-    ----------
-    X : array-like (n, G) o (G,)
-        Curvas a validar.
-    G : int
-        Puntos de la grilla.
-
-    Devuelve
-    --------
-    np.ndarray (n, G)
-        Las curvas, sin copiar si ya tenían esa forma y tipo.
-
-    Restricciones
-    -------------
-    - ValueError si el número de columnas no es G. No revisa NaN ni infinitos.
-    """
-    X = np.asarray(X, dtype=float)
-    if X.ndim == 1:
-        X = X[None, :]
-    if X.ndim != 2 or X.shape[1] != G:
-        raise ValueError(f"X debe ser (n, {G}); recibido {X.shape}.")
-    return X
+CALIBRACIONES = ("entrenamiento", "validacion")
 
 
 def lista_rezagos(rezagos) -> list[int]:
@@ -218,7 +197,7 @@ class ModeloFAR(ABC):
         Restricciones
         -------------
         - Sólo debe recibir curvas de entrenamiento: con filas de prueba habría look-ahead.
-        - X debe tener G columnas y ningún NaN; los NaN no se validan.
+        - X debe tener G columnas y ningún NaN ni infinito (ValueError).
         """
 
     @abstractmethod
@@ -352,6 +331,20 @@ class ModeloFAR(ABC):
         - NotImplementedError si la subclase no lo define.
         """
         raise NotImplementedError(f"{type(self).__name__} no define _clon.")
+
+    def _replica(self) -> "ModeloFAR":
+        """Copia sin ajustar con el truncamiento ya resuelto, para `residuos_validacion`.
+
+        Devuelve
+        --------
+        ModeloFAR
+            Modelo nuevo, listo para `ajustar`; por defecto, el de `_clon`.
+
+        Restricciones
+        -------------
+        - Las subclases cuyo `_clon` vuelve a elegir el truncamiento deben redefinirlo.
+        """
+        return self._clon()
 
     def _candidato(self):
         """Clave del modelo en `Seleccion.errores`.
@@ -503,9 +496,80 @@ class ModeloFAR(ABC):
             raise ValueError("Secuencia demasiado corta para este h y estos rezagos.")
         return X[self.m - 1 + h:] - self.predecir(X, h)[:n_obs]
 
+    def residuos_validacion(self, h=1, frac_val: float = 0.5, pliegues: int = 5, pliegue=None):
+        """Errores de pronóstico fuera de muestra, dentro del entrenamiento.
+
+        Reajusta el modelo, con su truncamiento ya elegido, antes de cada bloque del tramo final de
+        `X_ent_` y pronostica el bloque. A diferencia de `residuos(X_ent_)`, incluye el error de
+        estimación; son los que calibran las bandas con `calibracion="validacion"`.
+
+        Parámetros
+        ----------
+        h : int o iterable de int, por defecto 1
+            Horizonte; con varios se hace un solo ajuste por bloque.
+        frac_val : float, por defecto 0.5
+            Fracción final del entrenamiento que se pronostica, en (0, 1).
+        pliegues : int, por defecto 5
+            Bloques consecutivos, con ventana expansiva; un ajuste por bloque.
+        pliegue : callable o None, por defecto None
+            `pliegue(a)` (n, G) se suma a X en el bloque que empieza en a (p. ej.
+            `CorreccionSemanal`); None usa el que recibió el modelo, si lo tiene.
+
+        Devuelve
+        --------
+        np.ndarray (n_val, G) o dict[int, np.ndarray]
+            Observado menos pronóstico, una fila por día; con varios h, {h: errores}.
+
+        Restricciones
+        -------------
+        - El modelo debe estar ajustado (RuntimeError).
+        - Usa sólo `X_ent_`: no hay look-ahead sobre la prueba. Los hiperparámetros sí se eligieron
+          con parte de esos días.
+        - Cada bloque se ajusta con menos curvas que el modelo final, así que los errores tienden a
+          ser algo mayores que los de la prueba.
+        - ValueError si el modelo no se puede ajustar en el primer bloque.
+        """
+        if getattr(self, "X_ent_", None) is None:
+            raise RuntimeError("Ajustar el modelo antes de pedir errores de validación.")
+        hs = horizontes_validacion(h)
+        bloques = bloques_de_validacion(self.X_ent_.shape[0], frac_val, pliegues)
+        r = pronosticos_en_bloques(self.X_ent_, self._replica, bloques, hs,
+                                   self._pliegue if pliegue is None else pliegue)
+        E = {k: o - p for k, (o, p) in r.items()}
+        return E[hs[0]] if np.isscalar(h) else E
+
+    def errores_calibracion(self, horizontes, calibracion: str = "entrenamiento",
+                            **opciones) -> dict:
+        """Errores para calibrar las bandas de varios horizontes, en un solo cálculo.
+
+        Parámetros
+        ----------
+        horizontes : iterable de int
+            Horizontes.
+        calibracion : {"entrenamiento", "validacion"}, por defecto 'entrenamiento'
+            "entrenamiento": `residuos(X_ent_, h)`; "validacion": `residuos_validacion`.
+        **opciones
+            Opciones de `residuos_validacion` (frac_val, pliegues, pliegue).
+
+        Devuelve
+        --------
+        dict[int, np.ndarray]
+            {h: errores (n_e, G)}, para pasar como `residuos` a `intervalos`.
+
+        Restricciones
+        -------------
+        - `calibracion` válida (ValueError); las opciones se ignoran con "entrenamiento".
+        """
+        if calibracion not in CALIBRACIONES:
+            raise ValueError(f"calibracion debe ser una de {CALIBRACIONES}; recibido {calibracion!r}.")
+        hs = horizontes_validacion(horizontes)
+        if calibracion == "validacion":
+            return self.residuos_validacion(hs, **opciones)
+        return {h: self.residuos(self.X_ent_, h) for h in hs}
+
     def intervalos(self, X, h: int = 1, nivel: float = 0.95,
-                   tipo: str = "puntual", residuos=None):
-        """Pronóstico y banda, sumándole cuantiles de los residuos de entrenamiento.
+                   tipo: str = "puntual", residuos=None, calibracion: str = "entrenamiento"):
+        """Pronóstico y banda, sumándole cuantiles de los errores del modelo.
 
         tipo="puntual": cuantiles por τ (cobertura por punto). tipo="simultaneo": pred + m(τ) ± c
         s(τ), con c el cuantil `nivel` de max_τ |e - m| / s sobre las curvas residuales (cobertura
@@ -522,8 +586,11 @@ class ModeloFAR(ABC):
         tipo : {"puntual", "simultaneo"}, por defecto 'puntual'
             Tipo de banda.
         residuos : array-like (n_e, G) o None, por defecto None
-            Residuos para calibrar; None usa los del entrenamiento a horizonte h, que subestiman el
-            error fuera de muestra.
+            Errores ya calculados a horizonte h; None los calcula según `calibracion`.
+        calibracion : {"entrenamiento", "validacion"}, por defecto 'entrenamiento'
+            De dónde salen los errores. "entrenamiento": residuos en muestra, que subestiman el
+            error y dejan la banda corta si el modelo es grande. "validacion": errores fuera de
+            muestra de `residuos_validacion`. Con `residuos`, sólo dice de qué clase son.
 
         Devuelve
         --------
@@ -536,20 +603,12 @@ class ModeloFAR(ABC):
         - Supone errores de distribución estable en el tiempo: el ancho no depende del origen.
         - La precisión de los cuantiles depende del número de residuos.
         """
-        if not 0 < nivel < 1:
-            raise ValueError("nivel debe estar en (0, 1).")
-        E = self.residuos(self.X_ent_, h) if residuos is None else curvas(residuos, self.tau.size)
+        if calibracion not in CALIBRACIONES:
+            raise ValueError(f"calibracion debe ser una de {CALIBRACIONES}; recibido {calibracion!r}.")
+        E = (self.errores_calibracion((h,), calibracion)[h] if residuos is None
+             else curvas(residuos, self.tau.size, "residuos"))
+        lo, hi = limites_banda(E, nivel, tipo, fuera_de_muestra=calibracion == "validacion")
         pred = self.predecir(X, h)
-        a = 1.0 - nivel
-        if tipo == "puntual":
-            lo, hi = np.quantile(E, [a / 2, 1 - a / 2], axis=0)
-        elif tipo == "simultaneo":
-            mu_e = E.mean(axis=0)
-            s = np.maximum(E.std(axis=0, ddof=1), 1e-12)
-            c = np.quantile(np.max(np.abs(E - mu_e) / s, axis=1), nivel)
-            lo, hi = mu_e - c * s, mu_e + c * s
-        else:
-            raise ValueError("tipo debe ser 'puntual' o 'simultaneo'.")
         return pred, pred + lo, pred + hi
 
     def _estado(self, xi) -> np.ndarray:
