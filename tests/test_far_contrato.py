@@ -33,7 +33,7 @@ class Persistencia(ModeloFAR):
         self.X_ent_ = curvas(X, self.tau.size)
         return self
 
-    def predecir(self, X, h=1, modo="iterado"):
+    def predecir(self, X, h=1):
         return curvas(X, self.tau.size)[self.m - 1:]
 
     def nucleo(self, rezago=None):

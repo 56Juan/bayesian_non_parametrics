@@ -11,7 +11,7 @@ class Oraculo:
     """Modelo falso: 'pronostica' devolviendo el indice de fila del origen."""
     m = 2
 
-    def predecir(self, X, h, modo):
+    def predecir(self, X, h):
         return X[self.m - 1:]
 
 

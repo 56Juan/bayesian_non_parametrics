@@ -140,14 +140,13 @@ def test_causalidad_y_forma(far2):
     assert not np.allclose(p0[99:], p1[99:])
 
 
-def test_directo_e_iterado(far2):
+def test_iterado_con_dos_rezagos(far2):
     ent, prueba, _ = far2
     m = FARBosq(TAU, 2, K).ajustar(ent)
-    assert np.allclose(m.predecir(prueba, 1, "iterado"), m.predecir(prueba, 1, "directo"))
-    obs = prueba[2 + 1:]
-    it = rmse_f(obs, m.predecir(prueba, 2, "iterado")[:-2], TAU)
-    di = rmse_f(obs, m.predecir(prueba, 2, "directo")[:-2], TAU)
-    assert abs(it - di) / it < 0.02
+    xi = m.proyectar(prueba)
+    uno = xi[1:] @ m.A_[1].T + xi[:-1] @ m.A_[2].T                  # scores de t+1
+    dos = uno @ m.A_[1].T + xi[1:] @ m.A_[2].T                      # t+2 con el pronóstico de t+1
+    assert np.allclose(m.predecir_scores(prueba, 2), dos)
 
 
 def test_intervalos_far2(far2):

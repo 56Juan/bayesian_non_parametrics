@@ -54,7 +54,7 @@ hay que reinstalar desde la raíz de esta.
   cuantiles de las bandas salen sólo del entrenamiento. El pronóstico de $t+h$ usa información
   hasta $t$.
 - **Interfaz.** Lo que recibe cada constructor depende del modelo, pero todos reciben los datos en
-  `ajustar(X)`, que devuelve el modelo ajustado, y pronostican con `predecir(X, h, modo)`, una fila
+  `ajustar(X)`, que devuelve el modelo ajustado, y pronostican con `predecir(X, h)`, iterado, una fila
   por origen; `intervalos(...)` devuelve `(pred, li, ls)`. En el FAR es el contrato `ModeloFAR`
   ([modelos](#modelos)). Lo estimado termina en `_` (`mu_`, `d_`,
   `seleccion_`, ...).
@@ -200,8 +200,8 @@ detallada se reescribe en esa etapa.
 | Referencias de varianza | homocedástica, EWMA | `VarianzaConstante`, `EWMAFuncional` | — |
 
 Los tres FAR cumplen el contrato `models.far.comun.ModeloFAR`: el constructor depende del método,
-pero todos reciben los datos en `ajustar(X)` y pronostican con `predecir(X, h, modo)` (`"iterado"` o
-`"directo"`); el contrato arma `residuos` e `intervalos`. Comparten la forma
+pero todos reciben los datos en `ajustar(X)` y pronostican con `predecir(X, h)` (iterado: cada paso usa el
+pronóstico anterior); el contrato arma `residuos` e `intervalos`. Comparten la forma
 $\hat\Psi=\sum_{j\le k}a_j\otimes b_j$ (pesos $b_j$, cargas $a_j$) y los mismos atributos (`mu_`,
 `d_`, `rezagos_`, `importancia_`, `pesos_`, `cargas_`, `seleccion_`, ...). Cada método vive en su
 propio subpaquete y no importa los otros (`test_far_contrato.py`).
@@ -243,7 +243,8 @@ evaluar_ventanas(X[n_ent:], pred, tau, w=30, li=li, ls=ls, nivel=0.95)
 
 - **Look-ahead**: la FPCA, la media, los operadores y los hiperparámetros salen sólo del
   entrenamiento; el pronóstico de $t+1$ usa información hasta $t$.
-- **Iterado contra directo**: a horizontes largos se comparan los dos.
+- **Pronóstico iterado**: a $h>1$ se pronostica $t+1$ y cada paso siguiente con el pronóstico
+  anterior; no hay modo directo.
 - **Truncamiento**: el número de componentes y $M$ se deciden sólo con el entrenamiento.
 - **Misma partición y misma grilla** para todos los modelos, y contra las referencias simples (media
   de entrenamiento, curva cero, persistencia) y la gemela escalar cuando existe.
@@ -252,14 +253,14 @@ evaluar_ventanas(X[n_ent:], pred, tau, w=30, li=li, ls=ls, nivel=0.95)
 
 `models/gemelas` tiene modelos sin estructura funcional con el mismo contrato `ModeloFAR`, así que
 comparten con el FAR la alineación de los pronósticos y las bandas (cuantiles de los residuos de
-entrenamiento). Ninguno distingue modo (`modos = ("iterado",)`).
+entrenamiento).
 
 | Clase | Pronóstico de $X_{t+h}$ |
 |---|---|
 | `Media` | la curva media de entrenamiento |
 | `Ingenuo(estacion=1)` / `Ingenuo(estacion=7)` | persistencia $X_t$ / semanal $X_{t+h-7\lceil h/7\rceil}$ |
 | `T1Nivel` | AR sobre el nivel $y_t=\int X_t$, con la forma de la media: $\hat\mu+(\hat y_{t+h}-\bar y)$, iterado |
-| `T2UltimoValor` | MCO por $\tau$ sobre el último valor del día $X_t(\tau_G)$ y sus rezagos, directo por $h$ |
+| `T2UltimoValor` | MCO por $\tau$ sobre el último valor del día $X_t(\tau_G)$ y sus rezagos, iterado: el último valor de la curva pronosticada alimenta el paso siguiente |
 | `T3PorPunto` | un AR escalar independiente por $\tau$, iterado |
 
 `seleccionar_gemelas(X_ent, tau)` ajusta las seis (media, persistencia, semanal, T1, T2, T3) y elige
@@ -274,7 +275,7 @@ largo plazo con $h-1$ rezagos y núcleo uniforme, estadístico escalado y $t$ co
 libertad). Un estadístico negativo favorece a `a`. También tiene `ljung_box(x, rezagos)`.
 `etapas.pruebas_dm` aplica la primera a las pérdidas $\lVert e_t\rVert^2$ de cada modelo contra cada
 rival, y `etapas.ljung_box_residuos` aplica la segunda al nivel $\int e_t$ y a la norma de los residuos.
-`etapas.resumen_principal` junta, por horizonte y modo, el error del modelo principal, la mejor gemela
+`etapas.resumen_principal` junta, por horizonte, el error del modelo principal, la mejor gemela
 en la prueba (un rival conservador, porque se elige mirando la prueba) y Diebold–Mariano contra ella.
 
 ### Etapas

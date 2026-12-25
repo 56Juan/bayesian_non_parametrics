@@ -6,8 +6,10 @@ Scores xi_j = <X - mu, v_j>, con v_j las autofunciones de la covarianza C_0 de e
 El estimador del operador lo fijan los rezagos (no es un parámetro):
 
 * `rezagos == [1]`: Yule-Walker, el estimador de Bosq (2000, cap. 8) Psi = pi^d D_n C_n~^{-1};
-  en scores A = C_1 Lambda^{-1}. Directo a h pasos: A_h = C_h Lambda^{-1}.
-* más rezagos: MCO de xi_t sobre los scores apilados [xi_{t-i}]; directo, MCO a h pasos.
+  en scores A = C_1 Lambda^{-1}.
+* más rezagos: MCO de xi_t sobre los scores apilados [xi_{t-i}].
+
+A h pasos el pronóstico es iterado: A se aplica h veces, cada vez sobre el pronóstico anterior.
 
 `componentes` fija el truncamiento:
   int            d fijo.
@@ -27,7 +29,8 @@ from __future__ import annotations
 
 import numpy as np
 
-from ..comun import ModeloFAR, bloques_de_validacion, curvas, seleccionar_por_validacion
+from ..comun import (ModeloFAR, bloques_de_validacion, curvas, horizontes_validacion,
+                     seleccionar_por_validacion)
 from .seleccion import componentes_por_varianza
 
 __all__ = ["FARBosq", "ajustar_bosq"]
@@ -66,17 +69,18 @@ class FARBosq(ModeloFAR):
 
     def __init__(self, dominio, rezagos=1, componentes="prediccion", *,
                  max_componentes: int | None = None, frac_val: float = 0.2, pliegues: int = 1,
-                 h_val: int = 1):
+                 h_val=1, pliegue=None):
         super().__init__(dominio, None, rezagos)
         self._criterio = _criterio(componentes)
         if max_componentes is not None and max_componentes < 1:
             raise ValueError("max_componentes debe ser >= 1.")
-        if h_val < 1:
-            raise ValueError("h_val debe ser >= 1.")
+        hs = horizontes_validacion(h_val)                          # uno o varios h
+        h_val = hs[0] if len(hs) == 1 else hs
         bloques_de_validacion(100, frac_val, pliegues)            # valida frac_val y pliegues
         self.componentes = componentes
         self.max_componentes = None if max_componentes is None else int(max_componentes)
-        self._validacion = dict(frac_val=float(frac_val), pliegues=int(pliegues), h_val=int(h_val))
+        self._validacion = dict(frac_val=float(frac_val), pliegues=int(pliegues), h_val=h_val)
+        self._pliegue = pliegue
         self.estimador_ = "yule_walker" if self.rezagos_ == [1] else "mco"
         self.mu_ = self.d_ = self.A_ = None
 
@@ -94,6 +98,7 @@ class FARBosq(ModeloFAR):
         _, s, Vt = np.linalg.svd(Z, full_matrices=False)
         self.autovalores_ = self.importancia_ = s**2 / T          # todos los lambda_j
         tope = min(T - 2, G) if self.estimador_ == "yule_walker" else s.size
+        tope = min(tope, max(1, int(np.sum(s > 1e-10 * s[0]))))  # rango numérico, como FARGrilla._rango
         d = self._elegir_d(X, s, tope)
         if not 1 <= d <= tope:
             raise ValueError(f"d={d} fuera de [1, {tope}] para T={T}, G={G}.")
@@ -107,11 +112,10 @@ class FARBosq(ModeloFAR):
         self.autofunciones_ = Vt / raiz_w                         # (d, G)
         self.scores_ = Z @ Vt.T                                   # (T, d)
         if self.estimador_ == "yule_walker":
-            self._B1 = None
-            self.A_ = {1: self._yule_walker(1)}
+            self.A_ = {1: self._yule_walker()}
         else:
-            self._B1 = self._mco(1)
-            self.A_ = {i: self._B1[a * d:(a + 1) * d].T for a, i in enumerate(L)}
+            B = self._mco()
+            self.A_ = {i: B[a * d:(a + 1) * d].T for a, i in enumerate(L)}
         raiz_l = np.sqrt(lam)
         self.pesos_ = np.zeros((d * len(L), G * len(L)))
         self.cargas_ = np.empty((d * len(L), G))
@@ -137,31 +141,32 @@ class FARBosq(ModeloFAR):
         d, self._seleccion = seleccionar_por_validacion(
             X, self.dominio, lambda c: FARBosq(self.dominio, self.rezagos_, int(c)),
             range(1, min(self.max_componentes or self.tau.size, tope) + 1), "prediccion",
-            ("d",), v["frac_val"], v["pliegues"], v["h_val"])
+            ("d",), v["frac_val"], v["pliegues"], v["h_val"], self._pliegue)
         return int(d)
 
-    def _yule_walker(self, h: int) -> np.ndarray:
-        """A_h = C_h Lambda^{-1} (d, d): xi_{t+h} ~ A_h xi_t, con C_h = Cov(xi_{t+h}, xi_t)."""
+    def _yule_walker(self) -> np.ndarray:
+        """A = C_1 Lambda^{-1} (d, d): xi_{t+1} ~ A xi_t, con C_1 = Cov(xi_{t+1}, xi_t)."""
         xi = self.scores_
-        if xi.shape[0] <= h:
-            raise ValueError(f"Muy pocas curvas de entrenamiento para h={h}.")
-        origen, destino = xi[:-h], xi[h:]
-        C_h = destino.T @ origen / origen.shape[0]
-        return C_h / self.autovalores_[:self.d_][None, :]          # C_0 diagonal
+        if xi.shape[0] <= 1:
+            raise ValueError("Muy pocas curvas de entrenamiento.")
+        origen, destino = xi[:-1], xi[1:]
+        C_1 = destino.T @ origen / origen.shape[0]
+        return C_1 / self.autovalores_[:self.d_][None, :]          # C_0 diagonal
 
-    def _mco(self, h: int) -> np.ndarray:
-        """B (d * nrez, d): xi_{t+h} ~ [xi_{t+1-i}]_{i in rezagos} @ B, por MCO."""
+    def _mco(self) -> np.ndarray:
+        """B (d * nrez, d): xi_{t+1} ~ [xi_{t+1-i}]_{i in rezagos} @ B, por MCO."""
         xi, L, m = self.scores_, self.rezagos_, self.m
-        origenes = np.arange(m - 1, xi.shape[0] - h)
+        origenes = np.arange(m - 1, xi.shape[0] - 1)
         if origenes.size <= self.d_ * len(L):
-            raise ValueError(f"Muy pocas curvas de entrenamiento para h={h}.")
+            raise ValueError("Muy pocas curvas de entrenamiento.")
         Z = np.hstack([xi[origenes + 1 - i] for i in L])
-        B, *_ = np.linalg.lstsq(Z, xi[origenes + h], rcond=None)
+        B, *_ = np.linalg.lstsq(Z, xi[origenes + 1], rcond=None)
         return B
 
     def _clon(self) -> "FARBosq":
         return FARBosq(self.dominio, self.rezagos_, self.componentes,
-                       max_componentes=self.max_componentes, **self._validacion)
+                       max_componentes=self.max_componentes, pliegue=self._pliegue,
+                       **self._validacion)
 
     def _estimador(self) -> str:
         return self.estimador_
@@ -178,29 +183,23 @@ class FARBosq(ModeloFAR):
         return self.mu_ + np.atleast_2d(xi) @ self.autofunciones_
 
     # ---------- pronostico ----------
-    def predecir_scores(self, X, h: int = 1, modo: str = "iterado") -> np.ndarray:
-        """(n - m + 1, d): scores del pronóstico a h pasos desde cada origen con historia completa."""
+    def predecir_scores(self, X, h: int = 1) -> np.ndarray:
+        """(n - m + 1, d): scores del pronóstico iterado a h pasos desde cada origen con historia
+        completa."""
         if self.A_ is None:
             raise RuntimeError("Ajustar el modelo antes de predecir.")
         if h < 1:
             raise ValueError("h debe ser >= 1.")
         L = self.rezagos_
         S = self._estado(self.proyectar(X))
-        if modo == "iterado":
-            for _ in range(h):
-                nuevo = sum(S[:, i - 1] @ self.A_[i].T for i in L)
-                S = np.concatenate([nuevo[:, None], S[:, :-1]], axis=1)
-            return S[:, 0]
-        if modo != "directo":
-            raise ValueError("modo debe ser 'iterado' o 'directo'.")
-        if self.estimador_ == "yule_walker":
-            return S[:, 0] @ (self.A_[1] if h == 1 else self._yule_walker(h)).T
-        B = self._B1 if h == 1 else self._mco(h)
-        return np.hstack([S[:, i - 1] for i in L]) @ B
+        for _ in range(h):
+            nuevo = sum(S[:, i - 1] @ self.A_[i].T for i in L)
+            S = np.concatenate([nuevo[:, None], S[:, :-1]], axis=1)
+        return S[:, 0]
 
-    def predecir(self, X, h: int = 1, modo: str = "iterado") -> np.ndarray:
-        """(n - m + 1, G): la fila k pronostica la curva h pasos después de X[k + m - 1]."""
-        return self.reconstruir(self.predecir_scores(X, h, modo))
+    def predecir(self, X, h: int = 1) -> np.ndarray:
+        """(n - m + 1, G): la fila k pronostica (iterado) la curva h pasos después de X[k + m - 1]."""
+        return self.reconstruir(self.predecir_scores(X, h))
 
     # ---------- diagnostico ----------
     def radio_espectral(self) -> float:

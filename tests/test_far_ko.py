@@ -52,7 +52,6 @@ def test_convenciones_compatibles_con_farbosq(datos):
     ko = FactoresPredictivos(TAU, k=2, alpha=1e-2, rezagos=2).ajustar(ent)
     p = ko.predecir(prueba)
     assert p.shape == (len(prueba) - 1, TAU.size)
-    assert np.allclose(ko.predecir(prueba, 1, "iterado"), ko.predecir(prueba, 1, "directo"))
     pred, li, ls = ko.intervalos(prueba, nivel=0.9)
     assert np.all(ls >= li) and np.allclose(pred, p)
     Y = prueba.copy()

@@ -83,8 +83,8 @@ class FARCanonico(FARGrilla):
         self.suavidad, self.escala_suavidad = float(suavidad), escala_suavidad
         self.P_ = penalizacion_curvatura(self.dominio)
 
-    def _operador(self, h: int, guardar: bool = False) -> np.ndarray:
-        Gam, F = self._momentos(h)
+    def _operador(self) -> np.ndarray:
+        Gam, F = self._momentos()
         Z = self._Z
         Gy = Z.T @ Z / Z.shape[0]
         lam = self.suavidad * (np.trace(Gy) / np.trace(self.P_)
@@ -95,9 +95,8 @@ class FARCanonico(FARGrilla):
         k = min(self.k, self._rango(F))
         Bk = fijar_signo(Rs @ Xt[:k].T)                         # pesos canonicos b_j
         Ak = F @ Bk @ np.linalg.pinv(Bk.T @ Gam @ Bk, hermitian=True)
-        if guardar:
-            self.suavidad_efectiva_ = float(lam)
-            self._guardar(Bk, Ak, r**2)
+        self.suavidad_efectiva_ = float(lam)
+        self._guardar(Bk, Ak, r**2)
         return Bk @ Ak.T
 
     def _clon(self) -> "FARCanonico":
@@ -116,9 +115,11 @@ class FARCanonico(FARGrilla):
 
 def seleccionar_canonico(X, tau, ks=(1, 2, 3), suavidades=(1e-4, 1e-2, 1.0, 1e2, 1e4),
                          rezagos=1, frac_val: float = 0.2, pesos_tau=None, *, pliegues: int = 1,
-                         h_val: int = 1, escala_suavidad: str = "traza") -> tuple[dict, "Seleccion"]:
+                         h_val=1, escala_suavidad: str = "traza",
+                         pliegue=None) -> tuple[dict, "Seleccion"]:
     """Elige (k, suavidad) por RMSE_F a `h_val` pasos en validacion hacia adelante
-    (`validar_por_prediccion`: bloques al final de X, sin tocar la prueba).
+    (`validar_por_prediccion`: bloques al final de X, sin tocar la prueba; `pliegue`, la
+    corrección por pliegue).
 
     Devuelve (elegido, `Seleccion` con errores {(k, suavidad): RMSE_F});
     `FARCanonico(dominio, **elegido).ajustar(X, seleccion)` arma el modelo.
@@ -127,6 +128,6 @@ def seleccionar_canonico(X, tau, ks=(1, 2, 3), suavidades=(1e-4, 1e-2, 1.0, 1e2,
     (k, lam), sel = seleccionar_por_validacion(
         X, dom, lambda c: FARCanonico(dom, c[0], c[1], rezagos, escala_suavidad=escala_suavidad),
         itertools.product(ks, suavidades), "prediccion", ("k", "suavidad"), frac_val, pliegues,
-        h_val)
+        h_val, pliegue)
     return ({"k": k, "suavidad": lam, "rezagos": rezagos, "escala_suavidad": escala_suavidad},
             sel)

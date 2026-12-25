@@ -5,10 +5,10 @@ Kargin-Onatski, k y suavidad en la CCA), pero todos:
 
 * se construyen sobre la grilla `tau` (o un `Dominio`) con `pesos_tau` opcionales;
 * reciben los datos en `ajustar(X)`, X (T, G) con una curva por fila, y devuelven el modelo;
-* pronostican con `predecir(X, h=1, modo="iterado")`: X es un bloque contiguo (n, G) y la
-  salida, (n - m + 1, G); la fila k pronostica la curva h pasos después de X[k + m - 1] con
-  sólo X[:k + m] (m, el rezago máximo; con un rezago, una fila por curva). `modo` es
-  "iterado" (Psi aplicado h veces) o "directo" (operador estimado a h pasos).
+* pronostican con `predecir(X, h=1)`: X es un bloque contiguo (n, G) y la salida,
+  (n - m + 1, G); la fila k pronostica la curva h pasos después de X[k + m - 1] con sólo
+  X[:k + m] (m, el rezago máximo; con un rezago, una fila por curva). El pronóstico es
+  iterado: con t se pronostica t+1, con ese pronóstico t+2, y así hasta t+h.
 
 Sobre esas dos piezas `ModeloFAR` arma `residuos` e `intervalos`. Los tres métodos FAR (Bosq,
 KO, CCA) exponen además, con el mismo nombre, tras ajustar:
@@ -80,6 +80,7 @@ class ModeloFAR(ABC):
         self.m = max(self.rezagos_)                      # rezago maximo
         self._criterio = "fijo"
         self._validacion = dict(frac_val=0.2, pliegues=1, h_val=1)
+        self._pliegue = None                             # corrección por pliegue de la validación
         self._seleccion = None
 
     # ---------- contrato ----------
@@ -88,8 +89,8 @@ class ModeloFAR(ABC):
         """Estima todo con las curvas X (T, G) del entrenamiento y devuelve el modelo."""
 
     @abstractmethod
-    def predecir(self, X, h: int = 1, modo: str = "iterado") -> np.ndarray:
-        """(n - m + 1, G): pronostico a h pasos desde cada origen con historia completa."""
+    def predecir(self, X, h: int = 1) -> np.ndarray:
+        """(n - m + 1, G): pronostico iterado a h pasos desde cada origen con historia completa."""
 
     @abstractmethod
     def nucleo(self, rezago: int | None = None) -> np.ndarray:
@@ -113,7 +114,8 @@ class ModeloFAR(ABC):
             v = self._validacion
             _, self._seleccion = seleccionar_por_validacion(
                 self.X_ent_, self.dominio, lambda _: self._clon(), [self._candidato()],
-                self._criterio, self._parametros, v["frac_val"], v["pliegues"], v["h_val"])
+                self._criterio, self._parametros, v["frac_val"], v["pliegues"], v["h_val"],
+                getattr(self, "_pliegue", None))
         return self._seleccion
 
     @seleccion_.setter
@@ -167,15 +169,15 @@ class ModeloFAR(ABC):
         return E.T @ E / E.shape[0]
 
     # ---------- sobre `predecir` ----------
-    def residuos(self, X, h: int = 1, modo: str = "iterado") -> np.ndarray:
+    def residuos(self, X, h: int = 1) -> np.ndarray:
         """X_{origen+h} - pronostico, sobre una secuencia contigua X."""
         X = curvas(X, self.tau.size)
         n_obs = X.shape[0] - self.m + 1 - h
         if n_obs < 1:
             raise ValueError("Secuencia demasiado corta para este h y estos rezagos.")
-        return X[self.m - 1 + h:] - self.predecir(X, h, modo)[:n_obs]
+        return X[self.m - 1 + h:] - self.predecir(X, h)[:n_obs]
 
-    def intervalos(self, X, h: int = 1, modo: str = "iterado", nivel: float = 0.95,
+    def intervalos(self, X, h: int = 1, nivel: float = 0.95,
                    tipo: str = "puntual", residuos=None):
         """(pred, li, ls) sumando al pronostico cuantiles de los residuos de entrenamiento.
 
@@ -187,8 +189,8 @@ class ModeloFAR(ABC):
         """
         if not 0 < nivel < 1:
             raise ValueError("nivel debe estar en (0, 1).")
-        E = self.residuos(self.X_ent_, h, modo) if residuos is None else curvas(residuos, self.tau.size)
-        pred = self.predecir(X, h, modo)
+        E = self.residuos(self.X_ent_, h) if residuos is None else curvas(residuos, self.tau.size)
+        pred = self.predecir(X, h)
         a = 1.0 - nivel
         if tipo == "puntual":
             lo, hi = np.quantile(E, [a / 2, 1 - a / 2], axis=0)

@@ -183,12 +183,6 @@ def test_rrr_ridge_reproduce_el_estimador_anterior(datos, k, alpha, rezagos):
     assert np.array_equal(ko.B_, B)
     assert np.array_equal(ko.direcciones_, direcciones)
     assert ko.varianza_explicada() == pytest.approx(np.sum(s[:k] ** 2) / np.sum(s**2), rel=1e-12)
-    B3 = _rrr_anterior(ent, k, alpha, rezagos, h=3)[0]
-    L, m = lista_rezagos(rezagos), max(lista_rezagos(rezagos))
-    Zp = (prueba - ko.mu_) * RAIZ_W
-    orig = np.arange(m - 1, Zp.shape[0])
-    esperado = ko.mu_ + np.hstack([Zp[orig + 1 - i] for i in L]) @ B3 / RAIZ_W
-    assert np.allclose(ko.predecir(prueba, 3, "directo"), esperado, rtol=0, atol=1e-12)
 
 
 def test_llamadas_anteriores_siguen_funcionando(datos):
@@ -249,8 +243,8 @@ def test_sin_look_ahead(datos, nombre):
     psi = m1.nucleo()
     assert np.array_equal(psi, m2.nucleo())
     filas = n0 - m1.m + 1
-    for h, modo in ((1, "iterado"), (3, "iterado"), (3, "directo")):
-        bx, by = m1.intervalos(X, h, modo), m1.intervalos(Y, h, modo)
+    for h in (1, 3):
+        bx, by = m1.intervalos(X, h), m1.intervalos(Y, h)
         for u, v in zip(bx, by):
             assert np.array_equal(u[:filas], v[:filas])
     assert np.array_equal(m1.nucleo(), psi)               # predecir no toca lo ajustado

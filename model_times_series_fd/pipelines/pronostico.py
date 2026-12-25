@@ -20,16 +20,16 @@ def alinear(n: int, i_ini: int, h: int, m: int = 1) -> slice:
     return slice(ini, n - h)
 
 
-def pronostico_modelo(modelo, X, i_ini: int, h: int = 1, modo: str = "iterado",
-                      nivel: float | None = None, tipo: str = "puntual", residuos=None):
+def pronostico_modelo(modelo, X, i_ini: int, h: int = 1, nivel: float | None = None,
+                      tipo: str = "puntual", residuos=None):
     """(pred, li, ls) para los dias i_ini..n-1; li, ls son None si nivel es None."""
     X = np.asarray(X, dtype=float)
     s = alinear(X.shape[0], i_ini, h, getattr(modelo, "m", 1))
     if nivel is None:
-        pred = modelo.predecir(X[s], h, modo)
+        pred = modelo.predecir(X[s], h)
         li = ls = None
     else:
-        pred, li, ls = modelo.intervalos(X[s], h, modo, nivel, tipo, residuos)
+        pred, li, ls = modelo.intervalos(X[s], h, nivel, tipo, residuos)
     if pred.shape[0] != X.shape[0] - i_ini:
         raise RuntimeError("Desalineacion entre pronosticos y dias de prueba.")
     return pred, li, ls

@@ -6,11 +6,9 @@ entrenamiento) con el FAR, así que la comparación es con los mismos datos:
 * `Media`: curva media de entrenamiento.
 * `Ingenuo`: persistencia (estacion=1) o semanal (estacion=7).
 * `T1Nivel`: AR sobre el nivel y_t = ∫X_t; pronóstico = media + (ŷ - ȳ), iterado.
-* `T2UltimoValor`: MCO por tau de X_{t+h}(tau) sobre el último valor del día z_t = X_t(tau_G)
-  y sus rezagos; directo por h.
+* `T2UltimoValor`: MCO por tau de X_{t+1}(tau) sobre el último valor del día z_t = X_t(tau_G)
+  y sus rezagos; iterado: el último valor de la curva pronosticada es el z del paso siguiente.
 * `T3PorPunto`: un AR escalar independiente por tau, iterado.
-
-No distinguen modo: `modos = ("iterado",)`.
 """
 
 from __future__ import annotations
@@ -27,13 +25,11 @@ __all__ = ["Media", "Ingenuo", "T1Nivel", "T2UltimoValor", "T3PorPunto", "CANDID
 CANDIDATOS = {
     "T1": [tuple(range(1, p + 1)) for p in range(1, 8)] + [(1, 7)],
     "T2": [(1,), (1, 7)],
-    "T3": [(1,), (1, 7), tuple(range(1, 8))],
+    "T3": [(1,), (1, 7), tuple(range(1, 8)), tuple(range(1, 15))],
 }
 
 
 class _Escalar(ModeloFAR):
-    modos = ("iterado",)
-
     def nucleo(self, rezago=None):
         raise NotImplementedError("Las gemelas escalares no tienen núcleo funcional.")
 
@@ -67,7 +63,7 @@ class Media(_Escalar):
         self.mu_ = self.X_ent_.mean(axis=0)
         return self
 
-    def predecir(self, X, h: int = 1, modo: str = "iterado") -> np.ndarray:
+    def predecir(self, X, h: int = 1) -> np.ndarray:
         return np.tile(self.mu_, (curvas(X, self.tau.size).shape[0], 1))
 
 
@@ -82,7 +78,7 @@ class Ingenuo(_Escalar):
         self.X_ent_ = curvas(X, self.tau.size)
         return self
 
-    def predecir(self, X, h: int = 1, modo: str = "iterado") -> np.ndarray:
+    def predecir(self, X, h: int = 1) -> np.ndarray:
         k = self.estacion * int(np.ceil(h / self.estacion))
         return self._estado(curvas(X, self.tau.size))[:, k - h]
 
@@ -103,7 +99,7 @@ class T1Nivel(_Escalar):
         self.c_, self.phi_ = _mco(S, y[o + 1])
         return self
 
-    def predecir(self, X, h: int = 1, modo: str = "iterado") -> np.ndarray:
+    def predecir(self, X, h: int = 1) -> np.ndarray:
         y = curvas(X, self.tau.size) @ self.w
         yh = _iterar(self._estado(y[:, None])[:, :, 0], self.c_, self.phi_, self.rezagos_, h)
         return self.mu_ + (yh - self.ybar_)[:, None]
@@ -114,27 +110,22 @@ class T2UltimoValor(_Escalar):
         super().__init__(tau, pesos_tau, rezagos)
 
     def ajustar(self, X) -> "T2UltimoValor":
-        self.X_ent_ = curvas(X, self.tau.size)
-        self._coef = {}
-        self._coef_h(1)
+        X = self.X_ent_ = curvas(X, self.tau.size)
+        z = X[:, -1]
+        o = np.arange(self.m - 1, len(z) - 1)
+        if o.size <= len(self.rezagos_) + 1:
+            raise ValueError("Muy pocas curvas para estos rezagos.")
+        D = np.column_stack([np.ones(o.size)] + [z[o + 1 - i] for i in self.rezagos_])
+        self.coef_, *_ = np.linalg.lstsq(D, X[o + 1], rcond=None)
         return self
 
-    def _coef_h(self, h: int) -> np.ndarray:
-        if h not in self._coef:
-            X = self.X_ent_
-            z = X[:, -1]
-            o = np.arange(self.m - 1, len(z) - h)
-            if o.size <= len(self.rezagos_) + 1:
-                raise ValueError("Muy pocas curvas para estos rezagos y este h.")
-            D = np.column_stack([np.ones(o.size)] + [z[o + 1 - i] for i in self.rezagos_])
-            self._coef[h], *_ = np.linalg.lstsq(D, X[o + h], rcond=None)
-        return self._coef[h]
-
-    def predecir(self, X, h: int = 1, modo: str = "iterado") -> np.ndarray:
-        B = self._coef_h(h)
+    def predecir(self, X, h: int = 1) -> np.ndarray:
         E = self._estado(curvas(X, self.tau.size)[:, -1:])[:, :, 0]
-        D = np.column_stack([np.ones(len(E))] + [E[:, i - 1] for i in self.rezagos_])
-        return D @ B
+        for _ in range(h):
+            D = np.column_stack([np.ones(len(E))] + [E[:, i - 1] for i in self.rezagos_])
+            Y = D @ self.coef_
+            E = np.concatenate([Y[:, -1:], E[:, :-1]], axis=1)
+        return Y
 
 
 class T3PorPunto(_Escalar):
@@ -153,7 +144,7 @@ class T3PorPunto(_Escalar):
             self.c_[g], self.phi_[:, g] = _mco(S, X[o + 1, g])
         return self
 
-    def predecir(self, X, h: int = 1, modo: str = "iterado") -> np.ndarray:
+    def predecir(self, X, h: int = 1) -> np.ndarray:
         return _iterar(self._estado(curvas(X, self.tau.size)), self.c_, self.phi_,
                        self.rezagos_, h)
 
@@ -161,13 +152,15 @@ class T3PorPunto(_Escalar):
 _CLASES = {"T1": T1Nivel, "T2": T2UltimoValor, "T3": T3PorPunto}
 
 
-def seleccionar_gemelas(X_ent, tau, candidatos=None, h_val: int = 1, frac_val: float = 0.2,
-                        pliegues: int = 1, pesos_tau=None) -> tuple[dict, pd.DataFrame]:
+def seleccionar_gemelas(X_ent, tau, candidatos=None, h_val=1, frac_val: float = 0.2,
+                        pliegues: int = 1, pesos_tau=None,
+                        pliegue=None) -> tuple[dict, pd.DataFrame]:
     """Ajusta con `X_ent` las referencias y las gemelas T1-T3, con sus rezagos elegidos por
     validación hacia adelante dentro de `X_ent` (`validar_por_prediccion`).
 
     Devuelve ({nombre: modelo ajustado}, tabla de validación). Nombres: media, persistencia,
-    semanal, T1, T2, T3. `candidatos` reemplaza entradas de `CANDIDATOS`.
+    semanal, T1, T2, T3. `candidatos` reemplaza entradas de `CANDIDATOS`. `pliegue`: corrección
+    por pliegue de la validación (`validar_por_prediccion`).
     """
     dom = como_dominio(tau, pesos_tau)
     X_ent = np.asarray(X_ent, dtype=float)
@@ -179,7 +172,7 @@ def seleccionar_gemelas(X_ent, tau, candidatos=None, h_val: int = 1, frac_val: f
     for nombre, Clase in _CLASES.items():
         elegido, errores = validar_por_prediccion(
             X_ent, dom, lambda r, C=Clase: C(dom, list(r)), [tuple(r) for r in cand[nombre]],
-            h_val, "iterado", frac_val, pliegues)
+            h_val, frac_val, pliegues, pliegue=pliegue)
         modelos[nombre] = Clase(dom, list(elegido)).ajustar(X_ent)
         filas += [{"gemela": nombre, "rezagos": str(list(r)), "rmse_val": e, "elegido": r == elegido}
                   for r, e in errores.items()]

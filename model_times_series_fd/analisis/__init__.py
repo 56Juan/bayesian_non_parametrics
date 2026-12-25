@@ -1,5 +1,6 @@
 """Análisis sobre las series crudas de `datos`."""
 
+from .calendario import feriados_chile
 from .conjuntos import CONJUNTOS, Conjunto, cargar_conjunto, particion, revisar_curvas
 from .descriptivo import (dias_menos_observaciones, distribucion, faltantes_por_periodo, huecos,
                           observaciones_por_dia, resumen_atipicos,
@@ -11,7 +12,7 @@ from .transformaciones import logaritmo
 
 __all__ = ["CONJUNTOS", "Conjunto", "a_curvas", "a_reloj_local", "cargar_conjunto",
            "columnas_activas", "dias_menos_observaciones", "distribucion",
-           "faltantes_por_periodo", "fraccion_faltante", "huecos", "imputar_pchip",
+           "faltantes_por_periodo", "feriados_chile", "fraccion_faltante", "huecos", "imputar_pchip",
            "imputar_vecinos", "logaritmo", "observaciones_por_dia",
            "particion", "resumen_atipicos", "resumen_faltantes", "resumen_por_dia",
            "revisar_curvas", "seleccionar"]

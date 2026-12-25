@@ -68,10 +68,10 @@ class FactoresPredictivos(FARGrilla):
         self.alpha = float(alpha)
         self.estimador, self.escala_alpha = estimador, escala_alpha
 
-    def _operador(self, h: int, guardar: bool = False) -> np.ndarray:
+    def _operador(self) -> np.ndarray:
         if self.estimador == "rrr_ridge":
-            return self._rrr(h, guardar)
-        Gam, F = self._momentos(h)
+            return self._rrr()
+        Gam, F = self._momentos()
         dim = Gam.shape[0]
         alpha = self.alpha * np.trace(Gam) / dim if self.escala_alpha == "traza" else self.alpha
         R = raiz_inversa(Gam + alpha * np.eye(dim))
@@ -79,18 +79,17 @@ class FactoresPredictivos(FARGrilla):
         k = min(self.k, self._rango(F))
         Bk = fijar_signo(R @ Xt[:k].T)                  # b_j = Gamma_alpha^{-1/2} x_j
         Ak = F @ Bk                                     # a_j = F b_j
-        if guardar:
-            self._guardar(Bk, Ak, s**2)
+        self._guardar(Bk, Ak, s**2)
         return Bk @ Ak.T
 
-    def _rrr(self, h: int, guardar: bool = False) -> np.ndarray:
+    def _rrr(self) -> np.ndarray:
         """Estimador anterior ("rrr_ridge"), con la misma aritmetica de siempre."""
         Z, L, m = self._Z, self.rezagos_, self.m
-        origenes = np.arange(m - 1, Z.shape[0] - h)
+        origenes = np.arange(m - 1, Z.shape[0] - 1)
         if origenes.size < 2:
-            raise ValueError(f"Muy pocas curvas de entrenamiento para h={h}.")
+            raise ValueError("Muy pocas curvas de entrenamiento.")
         D = np.hstack([Z[origenes + 1 - i] for i in L])
-        Y = Z[origenes + h]
+        Y = Z[origenes + 1]
         DtD = D.T @ D
         lam = (self.alpha * np.trace(DtD) / DtD.shape[0] if self.escala_alpha == "traza"
                else self.alpha * D.shape[0])
@@ -98,10 +97,9 @@ class FactoresPredictivos(FARGrilla):
         _, s, Vt = np.linalg.svd(D @ B, full_matrices=False)
         k = min(self.k, Vt.shape[0])
         Vk = Vt[:k].T
-        if guardar:
-            self.s_ = s
-            self._guardar(B @ Vk, Vk, s**2 / D.shape[0])
-            self.direcciones_ = self.cargas_                # V_k ya tiene norma uno
+        self.s_ = s
+        self._guardar(B @ Vk, Vk, s**2 / D.shape[0])
+        self.direcciones_ = self.cargas_                    # V_k ya tiene norma uno
         return B @ Vk @ Vk.T
 
     def varianza_explicada(self) -> float:
@@ -124,10 +122,11 @@ class FactoresPredictivos(FARGrilla):
 
 def seleccionar_factores(X, tau, ks=(1, 2, 3), alphas=(1e-3, 1e-2, 1e-1, 1.0), rezagos=1,
                          frac_val: float = 0.2, pesos_tau=None, *, pliegues: int = 1,
-                         h_val: int = 1, estimador: str = "kargin_onatski",
-                         escala_alpha: str = "traza") -> tuple[dict, "Seleccion"]:
+                         h_val=1, estimador: str = "kargin_onatski",
+                         escala_alpha: str = "traza", pliegue=None) -> tuple[dict, "Seleccion"]:
     """Elige (k, alpha) por RMSE_F a `h_val` pasos en validacion hacia adelante
-    (`validar_por_prediccion`: bloques al final de X, sin tocar la prueba).
+    (`validar_por_prediccion`: bloques al final de X, sin tocar la prueba; `pliegue`, la
+    corrección por pliegue).
 
     Devuelve (elegido, `Seleccion` con errores {(k, alpha): RMSE_F});
     `FactoresPredictivos(dominio, **elegido).ajustar(X, seleccion)` arma el modelo elegido.
@@ -136,6 +135,7 @@ def seleccionar_factores(X, tau, ks=(1, 2, 3), alphas=(1e-3, 1e-2, 1e-1, 1.0), r
     (k, a), sel = seleccionar_por_validacion(
         X, dom, lambda c: FactoresPredictivos(dom, c[0], c[1], rezagos, estimador=estimador,
                                               escala_alpha=escala_alpha),
-        itertools.product(ks, alphas), "prediccion", ("k", "alpha"), frac_val, pliegues, h_val)
+        itertools.product(ks, alphas), "prediccion", ("k", "alpha"), frac_val, pliegues, h_val,
+        pliegue)
     return ({"k": k, "alpha": a, "rezagos": rezagos, "estimador": estimador,
              "escala_alpha": escala_alpha}, sel)

@@ -82,13 +82,13 @@ def test_yule_walker_con_un_rezago_y_mco_con_varios(datos):
     assert FARBosq(TAU, 2, K).ajustar(datos[0]).A_.keys() == {1, 2}
 
 
-def test_directo_e_iterado(datos):
+def test_iterado_aplica_el_operador_sobre_el_pronostico(datos):
     ent, prueba, _ = datos
     m = FARBosq(TAU, 1, K).ajustar(ent)
-    assert np.allclose(m.predecir(prueba, 1, "iterado"), m.predecir(prueba, 1, "directo"))
-    it, di = m.predecir(prueba[:-2], 2, "iterado"), m.predecir(prueba[:-2], 2, "directo")
-    r_it, r_di = rmse_f(prueba[2:], it, TAU), rmse_f(prueba[2:], di, TAU)
-    assert abs(r_it - r_di) / r_it < 0.02
+    uno = m.predecir(prueba)
+    assert np.allclose(m.predecir(prueba, 2), m.predecir(uno))           # t+2 desde el de t+1
+    A = m.A_[1]
+    assert np.allclose(m.predecir_scores(prueba, 3), m.proyectar(prueba) @ (A @ A @ A).T)
 
 
 def test_residuos_sin_estructura(datos):
@@ -203,7 +203,7 @@ def test_validacion_hacia_adelante_no_mira_el_futuro():
             self.mu = X.mean(axis=0)
             return self
 
-        def predecir(self, X, h=1, modo="iterado"):
+        def predecir(self, X, h=1):
             origenes.append(len(X))
             return np.tile(self.mu, (len(X), 1))
 
@@ -225,7 +225,7 @@ def test_validacion_desempata_por_el_primer_candidato():
         def ajustar(self, X):
             return self
 
-        def predecir(self, X, h=1, modo="iterado"):
+        def predecir(self, X, h=1):
             return X + self.d
 
     X = np.ones((100, TAU.size))
@@ -254,3 +254,14 @@ def test_validaciones():
         FARBosq(TAU, 1, 2, max_componentes=0)
     with pytest.raises(RuntimeError):
         FARBosq(TAU, 1, 2).predecir(X)
+
+
+def test_d_no_supera_el_rango_numerico():
+    X, _ = simular(400)
+    P = BASE.T @ np.linalg.pinv(BASE.T)                     # proyección a rango K (= representar)
+    Xr = MU + (X - MU) @ P.T
+    m = FARBosq(TAU, 1, "prediccion", pliegues=3).ajustar(Xr)
+    assert m.d_ <= K and m.condicion_ < 1e8 and m.radio_espectral() < 1
+    assert max(m.seleccion_.errores) <= K
+    with pytest.raises(ValueError):
+        FARBosq(TAU, 1, K + 1).ajustar(Xr)

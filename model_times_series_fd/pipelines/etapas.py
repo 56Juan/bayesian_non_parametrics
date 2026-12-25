@@ -10,6 +10,7 @@ Cada notebook: 1 parámetros (`guardar_configuracion`), 2 datos y partición
 from __future__ import annotations
 
 import json
+import pickle
 from pathlib import Path
 
 import numpy as np
@@ -26,10 +27,10 @@ from ..fit.pruebas import diebold_mariano, ljung_box
 from ..utils.quadrature import como_dominio
 from .pronostico import pronostico_modelo
 
-__all__ = ["guardar_configuracion", "nivel_wavelet", "construir_base", "comparar_bases",
-           "representar", "estacionalidad_semanal", "evaluar_modelos", "unir_evaluaciones",
-           "resumen_por_horizonte", "pruebas_dm", "resumen_principal",
-           "ljung_box_residuos"]
+__all__ = ["CorreccionSemanal", "guardar_configuracion", "guardar_modelos", "guardar_pronosticos", "nivel_wavelet", "construir_base", "comparar_bases",
+           "representar", "estacionalidad_semanal", "evaluar_modelos", "evaluar_pronosticos", "unir_evaluaciones",
+           "resumen_por_horizonte", "pruebas_dm", "resumen_principal", "elegir_principales",
+           "filtrar_dias", "ljung_box_residuos"]
 
 BASES = ("bspline", "fourier", "splinet", "wavelet", "tramos")
 
@@ -55,6 +56,40 @@ def guardar_configuracion(cfg: dict, ruta) -> Path:
     ruta = Path(ruta)
     ruta.parent.mkdir(parents=True, exist_ok=True)
     ruta.write_text(json.dumps(_a_json(cfg), indent=2, ensure_ascii=False), encoding="utf-8")
+    return ruta
+
+
+def guardar_modelos(modelos: dict, ruta) -> Path:
+    """Empaqueta los modelos ajustados ({etiqueta: modelo}) con pickle."""
+    ruta = Path(ruta)
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    with ruta.open("wb") as f:
+        pickle.dump(modelos, f)
+    return ruta
+
+
+def guardar_pronosticos(ev: dict, unidades, columnas, ruta, con_bandas=()) -> Path:
+    """Pronósticos de la prueba en CSV largo: fecha (día pronosticado), modelo, h, banda,
+    valor ("pred", "li" o "ls") y una columna por τ, con 6 cifras significativas (comprimido si
+    `ruta` termina en .gz). El puntual va de todos los modelos; las bandas, sólo de los de
+    `con_bandas`."""
+    fechas = pd.DatetimeIndex(unidades)[ev["i_ini"]:]
+    partes = []
+    for (modelo, h, banda), (pred, li, ls) in ev["pronosticos"].items():
+        valores = [("pred", pred)] if banda == "puntual" else []
+        if modelo in con_bandas:
+            valores += [("li", li), ("ls", ls)]
+        for valor, M in valores:
+            df = pd.DataFrame(M, columns=list(columnas))
+            df.insert(0, "valor", valor)
+            df.insert(0, "banda", banda if valor != "pred" else "")
+            df.insert(0, "h", h)
+            df.insert(0, "modelo", modelo)
+            df.insert(0, "fecha", fechas)
+            partes.append(df)
+    ruta = Path(ruta)
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    pd.concat(partes, ignore_index=True).to_csv(ruta, index=False, float_format="%.6g")
     return ruta
 
 
@@ -155,50 +190,98 @@ def estacionalidad_semanal(X, unidades, i_ini: int) -> np.ndarray:
     return mu[dia]
 
 
+class CorreccionSemanal:
+    """`pliegue` de la validación para modelos ajustados sobre Z = X - S, con S la media
+    semanal de las filas < i_ini: `self(a)` = S - S_a, así Z + self(a) = X - S_a, la media
+    semanal estimada sólo con las filas < a del bloque que empieza en a.
+
+    Se pasa como `pliegue=` a `FARBosq`, `seleccionar_factores`, `seleccionar_canonico` y
+    `seleccionar_gemelas`; es una clase (no una función local) para que el modelo se guarde con
+    pickle.
+    """
+
+    def __init__(self, X, unidades, i_ini: int):
+        self.X = np.asarray(X, dtype=float)
+        self.unidades = pd.DatetimeIndex(unidades)
+        self.S = estacionalidad_semanal(self.X, self.unidades, i_ini)
+
+    def __call__(self, a: int) -> np.ndarray:
+        return self.S - estacionalidad_semanal(self.X, self.unidades, int(a))
+
+
 # ---------------------------------------------------------------- 5. evaluación
 
 def evaluar_modelos(modelos: dict, X, i_ini: int, tau, horizontes=(1,),
-                    modos=("iterado", "directo"), nivel: float = 0.95, w: int | None = 30,
-                    estacional=None, bandas=("puntual", "simultaneo"), pesos_tau=None) -> dict:
+                    nivel: float = 0.95, w: int | None = 30,
+                    estacional=None, bandas=("puntual", "simultaneo"), pesos_tau=None,
+                    observado=None) -> dict:
     """Pronóstico de la prueba (filas i_ini..T-1) con cada modelo ya ajustado y sus métricas.
 
     `modelos`: {nombre: modelo con el contrato ModeloFAR, ajustado con las filas < i_ini}.
     Con `estacional` (T, G) los modelos se ajustaron sobre X - estacional: se pronostica
-    esa serie y se le suma `estacional` antes de evaluar contra X. Un modelo con atributo
-    `modos` (las gemelas) sólo se evalúa en esos modos; a h = 1 el directo coincide con el
-    iterado y no se repite. Las bandas son cuantiles de los residuos de entrenamiento a
-    cada h (`ModeloFAR.intervalos`).
+    esa serie y se le suma `estacional` antes de evaluar contra X. El pronóstico a h pasos es
+    iterado. Las bandas son cuantiles de los residuos de entrenamiento a cada h
+    (`ModeloFAR.intervalos`).
 
-    Devuelve {"tabla": métricas globales por (modelo, h, modo, banda), "ventanas": métricas
-    en ventanas móviles de w días (None si w es None), "perdidas": {(modelo, h, modo):
-    ||e_t||² por día}, "pronosticos": {(modelo, h, modo, banda): (pred, li, ls)},
+    Devuelve {"tabla": métricas globales por (modelo, h, banda), "ventanas": métricas
+    en ventanas móviles de w días (None si w es None), "perdidas": {(modelo, h):
+    ||e_t||² por día}, "pronosticos": {(modelo, h, banda): (pred, li, ls)},
     "obs": X[i_ini:], "i_ini": i_ini}.
+
+    X es la curva representada: sirve para comparar modelos de una misma base. `observado`
+    (T, G), la serie observada sin representar (c.X), agrega "tabla_observado" y
+    "perdidas_observado" con los mismos pronósticos medidos contra ella: el objetivo común para
+    comparar entre bases.
     """
     dom = como_dominio(tau, pesos_tau)
     X = np.asarray(X, dtype=float)
     S = np.zeros_like(X) if estacional is None else np.asarray(estacional, dtype=float)
     if S.shape != X.shape:
         raise ValueError("estacional debe tener la forma de X.")
-    Z, obs, s_p = X - S, X[i_ini:], S[i_ini:]
-    filas, vent, perdidas, pron = [], [], {}, {}
+    Z, s_p = X - S, S[i_ini:]
+    pron = {}
     for nombre, mod in modelos.items():
         for h in horizontes:
-            for modo in modos:
-                if modo not in getattr(mod, "modos", modos) or (h == 1 and modo == "directo"):
-                    continue
-                for banda in bandas:
-                    pred, li, ls = pronostico_modelo(mod, Z, i_ini, h, modo, nivel, banda)
-                    pred, li, ls = pred + s_p, li + s_p, ls + s_p
-                    clave = {"modelo": nombre, "h": h, "modo": modo, "banda": banda}
-                    filas.append({**clave, **evaluar(obs, pred, dom, li, ls, nivel)})
-                    if w:
-                        vent.append(evaluar_ventanas(obs, pred, dom, w, li, ls, nivel=nivel)
-                                    .assign(**clave))
-                    pron[(nombre, h, modo, banda)] = (pred, li, ls)
-                perdidas[(nombre, h, modo)] = (obs - pred) ** 2 @ dom.w
-    return {"tabla": pd.DataFrame(filas),
-            "ventanas": pd.concat(vent, ignore_index=True) if vent else None,
-            "perdidas": perdidas, "pronosticos": pron, "obs": obs, "i_ini": i_ini}
+            for banda in bandas:
+                pred, li, ls = pronostico_modelo(mod, Z, i_ini, h, nivel, banda)
+                pron[(nombre, h, banda)] = (pred + s_p, li + s_p, ls + s_p)
+    return evaluar_pronosticos(pron, X, i_ini, dom, nivel, w, observado=observado)
+
+
+def evaluar_pronosticos(pronosticos: dict, X, i_ini: int, tau, nivel: float = 0.95,
+                        w: int | None = 30, pesos_tau=None, observado=None) -> dict:
+    """Métricas de pronósticos ya hechos {(modelo, h, banda): (pred, li, ls)} de los días
+    i_ini..T-1 contra X[i_ini:] (y contra `observado`, si se da). Mismo dict que
+    `evaluar_modelos`; lo usan el corte fijo y la evaluación rodante."""
+    dom = como_dominio(tau, pesos_tau)
+    X = np.asarray(X, dtype=float)
+    obs = X[i_ini:]
+    obs_o = None
+    if observado is not None:
+        obs_o = np.asarray(observado, dtype=float)
+        if obs_o.shape != X.shape:
+            raise ValueError("observado debe tener la forma de X.")
+        obs_o = obs_o[i_ini:]
+    filas, vent, perdidas, filas_o, perdidas_o = [], [], {}, [], {}
+    for (nombre, h, banda), (pred, li, ls) in pronosticos.items():
+        if pred.shape != obs.shape:
+            raise ValueError(f"Pronóstico de {nombre}, h={h}: forma {pred.shape}, se esperaba {obs.shape}.")
+        clave = {"modelo": nombre, "h": h, "banda": banda}
+        filas.append({**clave, **evaluar(obs, pred, dom, li, ls, nivel)})
+        if obs_o is not None:
+            filas_o.append({**clave, **evaluar(obs_o, pred, dom, li, ls, nivel)})
+        if w:
+            vent.append(evaluar_ventanas(obs, pred, dom, w, li, ls, nivel=nivel).assign(**clave))
+        perdidas[(nombre, h)] = (obs - pred) ** 2 @ dom.w
+        if obs_o is not None:
+            perdidas_o[(nombre, h)] = (obs_o - pred) ** 2 @ dom.w
+    ev = {"tabla": pd.DataFrame(filas),
+          "ventanas": pd.concat(vent, ignore_index=True) if vent else None,
+          "perdidas": perdidas, "pronosticos": dict(pronosticos), "obs": obs, "i_ini": i_ini}
+    if obs_o is not None:
+        ev.update(tabla_observado=pd.DataFrame(filas_o), perdidas_observado=perdidas_o,
+                  obs_observado=obs_o)
+    return ev
 
 
 def unir_evaluaciones(*evs) -> dict:
@@ -206,75 +289,123 @@ def unir_evaluaciones(*evs) -> dict:
     if any(not np.array_equal(e["obs"], evs[0]["obs"]) for e in evs):
         raise ValueError("Las evaluaciones no comparten la prueba.")
     vent = [e["ventanas"] for e in evs if e["ventanas"] is not None]
-    return {"tabla": pd.concat([e["tabla"] for e in evs], ignore_index=True),
-            "ventanas": pd.concat(vent, ignore_index=True) if vent else None,
-            "perdidas": {k: v for e in evs for k, v in e["perdidas"].items()},
-            "pronosticos": {k: v for e in evs for k, v in e["pronosticos"].items()},
-            "obs": evs[0]["obs"], "i_ini": evs[0]["i_ini"]}
+    ev = {"tabla": pd.concat([e["tabla"] for e in evs], ignore_index=True),
+          "ventanas": pd.concat(vent, ignore_index=True) if vent else None,
+          "perdidas": {k: v for e in evs for k, v in e["perdidas"].items()},
+          "pronosticos": {k: v for e in evs for k, v in e["pronosticos"].items()},
+          "obs": evs[0]["obs"], "i_ini": evs[0]["i_ini"]}
+    con_obs = ["tabla_observado" in e for e in evs]
+    if any(con_obs):
+        if not all(con_obs):
+            raise ValueError("Todas las evaluaciones deben traer `observado`, o ninguna.")
+        ev.update(tabla_observado=pd.concat([e["tabla_observado"] for e in evs], ignore_index=True),
+                  perdidas_observado={k: v for e in evs for k, v in e["perdidas_observado"].items()},
+                  obs_observado=evs[0]["obs_observado"])
+    return ev
 
 
 def resumen_por_horizonte(ev: dict, metricas=("rmse_f", "mae_f", "winkler", "picp", "mpiw"),
                           banda: str = "puntual", relativo_a: str | None = "persistencia",
-                          relativas=("rmse_f", "winkler")) -> pd.DataFrame:
-    """Métricas por (h, modelo, modo) en una banda, con `relativas` divididas por las de
-    `relativo_a` en el mismo h (< 1: mejor que esa referencia)."""
-    t = ev["tabla"][ev["tabla"]["banda"] == banda]
-    r = t.set_index(["h", "modelo", "modo"])[list(metricas)].sort_index()
+                          relativas=("rmse_f", "winkler"), tabla: str = "tabla") -> pd.DataFrame:
+    """Métricas por (h, modelo) en una banda, con `relativas` divididas por las de
+    `relativo_a` en el mismo h (< 1: mejor que esa referencia), el mismo denominador para todos
+    los modelos (con y sin _dsem). `tabla`: "tabla" (contra la curva representada) o
+    "tabla_observado" (contra la serie observada)."""
+    t = ev[tabla][ev[tabla]["banda"] == banda]
+    r = t.set_index(["h", "modelo"])[list(metricas)].sort_index()
     if relativo_a is not None:
-        ref = t[t["modelo"] == relativo_a].groupby("h")[list(relativas)].first()
+        ref = t.set_index(["modelo", "h"])[list(relativas)]
+        claves = [(relativo_a, h) for h, _ in r.index]
         for m in relativas:
-            r[f"{m}/{relativo_a}"] = r[m] / ref[m].reindex(r.index.get_level_values("h")).to_numpy()
+            r[f"{m}/{relativo_a}"] = r[m].to_numpy() / ref[m].reindex(claves).to_numpy()
     return r
 
 
 def pruebas_dm(ev: dict, modelo: str, rivales=None, nucleo: str = "uniforme") -> pd.DataFrame:
-    """Diebold-Mariano (HLN) de `modelo` contra cada rival, por h y modo, sobre ||e_t||².
+    """Diebold-Mariano (HLN) de `modelo` contra cada rival, por h, sobre ||e_t||².
 
-    El rival se toma en el mismo modo o, si sólo tiene uno (gemelas), en ese.
     dm < 0: `modelo` tiene menor pérdida; perdida_rel = media(modelo) / media(rival) - 1.
     """
     P = ev["perdidas"]
-    modos_de = {}
-    for nom, h, modo in P:
-        modos_de.setdefault((nom, h), set()).add(modo)
     filas = []
-    for (nom, h, modo), L in P.items():
+    for (nom, h), L in P.items():
         if nom != modelo:
             continue
-        for (riv, h2, modo2), L2 in P.items():
+        for (riv, h2), L2 in P.items():
             if riv == modelo or h2 != h or (rivales is not None and riv not in rivales):
                 continue
-            if modo2 != modo and len(modos_de[(riv, h)]) > 1:
-                continue
             est, p = diebold_mariano(L, L2, h, nucleo)
-            filas.append({"modelo": modelo, "h": h, "modo": modo, "rival": riv,
-                          "modo_rival": modo2, "n": L.size, "dm": est, "p_valor": p,
-                          "perdida_rel": float(L.mean() / L2.mean() - 1)})
+            filas.append({"modelo": modelo, "h": h, "rival": riv, "n": L.size, "dm": est,
+                          "p_valor": p, "perdida_rel": float(L.mean() / L2.mean() - 1)})
     return pd.DataFrame(filas)
 
 
 def resumen_principal(ev: dict, principal: str, gemelas: str = r"^T\d", banda: str = "puntual",
                       nucleo: str = "uniforme") -> pd.DataFrame:
-    """Una fila por (h, modo) del `principal`: RMSE_F y RMSE_F / persistencia, la mejor gemela
-    (modelos cuyo nombre calza con `gemelas`) elegida en la prueba, por lo que es un rival
-    conservador, Diebold-Mariano contra ella y PICP, MPIW y Winkler de la `banda`."""
+    """Una fila por h del `principal`: RMSE_F y RMSE_F / persistencia (la cruda, el mismo
+    denominador que `resumen_por_horizonte`), la mejor gemela (modelos cuyo nombre calza con
+    `gemelas`) elegida en la prueba, por lo que es un rival conservador, Diebold-Mariano contra
+    ella y PICP, MPIW y Winkler de la `banda`."""
     t = ev["tabla"][ev["tabla"]["banda"] == banda]
     filas = []
     for h, th in t.groupby("h"):
-        th = th.set_index(["modelo", "modo"])
-        gem = th[th.index.get_level_values("modelo").str.match(gemelas)]
-        g, modo_g = gem["rmse_f"].idxmin() if len(gem) else (None, None)
-        ref = th["rmse_f"].get(("persistencia", "iterado"), np.nan)
-        for modo, fila in th.loc[principal].iterrows():
-            est, p = (diebold_mariano(ev["perdidas"][(principal, h, modo)],
-                                      ev["perdidas"][(g, h, modo_g)], h, nucleo)
-                      if g is not None else (np.nan, np.nan))
-            filas.append({"h": h, "modo": modo, "rmse_f": fila["rmse_f"],
-                          "rmse_f/persistencia": fila["rmse_f"] / ref, "mejor_gemela": g,
-                          "rmse_f_gemela": gem["rmse_f"].min() if g is not None else np.nan,
-                          "dm": est, "dm_p_valor": p, "picp": fila["picp"],
-                          "mpiw": fila["mpiw"], "winkler": fila["winkler"]})
+        th = th.set_index("modelo")
+        gem = th[th.index.str.match(gemelas)]
+        g = gem["rmse_f"].idxmin() if len(gem) else None
+        ref = th["rmse_f"].get("persistencia", np.nan)
+        fila = th.loc[principal]
+        est, p = (diebold_mariano(ev["perdidas"][(principal, h)], ev["perdidas"][(g, h)], h, nucleo)
+                  if g is not None else (np.nan, np.nan))
+        filas.append({"h": h, "rmse_f": fila["rmse_f"],
+                      "rmse_f/persistencia": fila["rmse_f"] / ref,
+                      "mejor_gemela": g,
+                      "rmse_f_gemela": gem["rmse_f"].min() if g is not None else np.nan,
+                      "dm": est, "dm_p_valor": p, "picp": fila["picp"],
+                      "mpiw": fila["mpiw"], "winkler": fila["winkler"]})
     return pd.DataFrame(filas)
+
+
+def elegir_principales(seleccion: pd.DataFrame, margen: float = 0.0) -> tuple[dict, str]:
+    """({familia: modelo}, modelo global) por rmse_val de validación, con desempate por
+    parsimonia: entre los candidatos con rmse_val <= mínimo * (1 + `margen`) gana el de menos
+    rezagos y, a igual número, el de menor d. `seleccion`: columnas modelo, familia, rezagos
+    (lista o su texto), d y rmse_val."""
+    t = seleccion.copy()
+    t["_n_rez"] = [len(r) if isinstance(r, (list, tuple)) else len(str(r).strip("[]").split(","))
+                   for r in t["rezagos"]]
+
+    def mejor(g):
+        g = g[g["rmse_val"] <= g["rmse_val"].min() * (1 + margen)]
+        return g.sort_values(["_n_rez", "d", "rmse_val"], kind="stable")["modelo"].iloc[0]
+
+    return {f: mejor(g) for f, g in t.groupby("familia")}, mejor(t)
+
+
+def filtrar_dias(ev: dict, conservar, tau, nivel: float = 0.95, pesos_tau=None) -> dict:
+    """`ev` con sólo los días evaluados donde `conservar` (bool, un valor por fila de
+    `ev["obs"]`) es verdadero: tablas, pérdidas y pronósticos recortados (sin ventanas). Para
+    la sensibilidad sin días atípicos (p. ej. feriados); las pruebas sobre días no consecutivos
+    son aproximadas."""
+    dom = como_dominio(tau, pesos_tau)
+    c = np.asarray(conservar, dtype=bool)
+    if c.shape != (ev["obs"].shape[0],):
+        raise ValueError("conservar debe tener un valor por día evaluado.")
+    corte = lambda a: None if a is None else a[c]
+    pron = {k: tuple(corte(a) for a in v) for k, v in ev["pronosticos"].items()}
+    obs = ev["obs"][c]
+    out = {"tabla": pd.DataFrame([{"modelo": n, "h": h, "banda": b,
+                                    **evaluar(obs, p, dom, li, ls, nivel)}
+                                   for (n, h, b), (p, li, ls) in pron.items()]),
+           "ventanas": None, "perdidas": {k: v[c] for k, v in ev["perdidas"].items()},
+           "pronosticos": pron, "obs": obs, "i_ini": ev["i_ini"], "conservar": c}
+    if "obs_observado" in ev:
+        oo = ev["obs_observado"][c]
+        out.update(obs_observado=oo,
+                   perdidas_observado={k: v[c] for k, v in ev["perdidas_observado"].items()},
+                   tabla_observado=pd.DataFrame([{"modelo": n, "h": h, "banda": b,
+                                                  **evaluar(oo, p, dom, li, ls, nivel)}
+                                                 for (n, h, b), (p, li, ls) in pron.items()]))
+    return out
 
 
 def ljung_box_residuos(E, tau, rezagos=(7, 14), pesos_tau=None) -> pd.DataFrame:

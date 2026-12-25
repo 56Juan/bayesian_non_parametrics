@@ -5,14 +5,14 @@ rezagos, el estado es S_t = [z_{t+1-i}]_{i en rezagos}, apilado en ese orden. Mo
 con entrenamiento:
 
     Gamma = sum_t S_t S_t' / n_s          (todos los estados con historia completa)
-    F_h   = sum_t z_{t+h} S_t' / (n_s - h)
+    F     = sum_t z_{t+1} S_t' / (n_s - 1)
 
-Con un rezago son Gamma = Z'Z/n y F_1 = Z_{t+1}'Z_t/(n-1): la C_0 y la D de Bosq
+Con un rezago son Gamma = Z'Z/n y F = Z_{t+1}'Z_t/(n-1): la C_0 y la D de Bosq
 (`far_bosq.far`), con la notación Gamma y F de Kargin y Onatski. Cada método da pesos
 B (dim, k) y cargas A (G, k); el operador es Psi = A B' = sum_j a_j (x) b_j y el núcleo en la
 grilla, psi(tau_i, s_j) = Psi_ij / (sqrt(w_i) sqrt(w_j)).
 
-k se recorta al rango numérico de F_h (`_rango`): con curvas representadas en una base de K
+k se recorta al rango numérico de F (`_rango`): con curvas representadas en una base de K
 funciones el rango es a lo más K, y más allá no hay señal (en la CCA, los b_j serían
 direcciones arbitrarias del núcleo). `d_` es el k efectivo.
 
@@ -52,7 +52,7 @@ class FARGrilla(ModeloFAR):
     """`ModeloFAR` con el operador en la grilla. Tras ajustar: `pesos_` (k, G * nrez),
     `cargas_` (k, G), `importancia_` (de mayor a menor), `direcciones_` (cargas con norma L2
     uno) y `B_` (G * nrez, G), la matriz que lleva el estado (fila) a la curva siguiente: Psi'.
-    Las subclases definen `_operador(h, guardar)` y `_clon()`.
+    Las subclases definen `_operador()` y `_clon()`.
     """
 
     _parametros = ("k", "alpha")
@@ -74,7 +74,7 @@ class FARGrilla(ModeloFAR):
         self.mu_ = X.mean(axis=0)
         self._raiz_w = np.sqrt(self.w)
         self._Z = (X - self.mu_) * self._raiz_w
-        self.B_ = self._operador(1, guardar=True)
+        self.B_ = self._operador()
         self.n_obs_ = (X.shape[0], X.shape[0] - self.m)
         self.sigma_ = self._covarianza(self.residuos(X) * self._raiz_w)
         self._seleccion = seleccion
@@ -82,18 +82,18 @@ class FARGrilla(ModeloFAR):
         return self
 
     @abstractmethod
-    def _operador(self, h: int, guardar: bool = False) -> np.ndarray:
-        """B (G * nrez, G) del operador a h pasos; con `guardar`, deja pesos, cargas e importancia."""
+    def _operador(self) -> np.ndarray:
+        """B (G * nrez, G) del operador a un paso; deja pesos, cargas e importancia."""
 
-    def _momentos(self, h: int) -> tuple[np.ndarray, np.ndarray]:
-        """(Gamma del estado, F_h), en coordenadas."""
+    def _momentos(self) -> tuple[np.ndarray, np.ndarray]:
+        """(Gamma del estado, F), F = Cov(Z_{t+1}, estado_t), en coordenadas."""
         Z, m = self._Z, self.m
         orig = np.arange(m - 1, Z.shape[0])
         S = np.hstack([Z[orig + 1 - i] for i in self.rezagos_])
         n_s = S.shape[0]
-        if n_s - h < 2:
-            raise ValueError(f"Muy pocas curvas de entrenamiento para h={h}.")
-        return S.T @ S / n_s, Z[m - 1 + h:].T @ S[:n_s - h] / (n_s - h)
+        if n_s - 1 < 2:
+            raise ValueError("Muy pocas curvas de entrenamiento.")
+        return S.T @ S / n_s, Z[m:].T @ S[:n_s - 1] / (n_s - 1)
 
     @staticmethod
     def _rango(F, rtol: float = 1e-10) -> int:
@@ -111,8 +111,8 @@ class FARGrilla(ModeloFAR):
         self.importancia_ = np.asarray(importancia, dtype=float)
 
     # ---------- pronostico ----------
-    def predecir(self, X, h: int = 1, modo: str = "iterado") -> np.ndarray:
-        """(n - m + 1, G), fila k = pronostico desde X[k + m - 1] (ver `ModeloFAR`)."""
+    def predecir(self, X, h: int = 1) -> np.ndarray:
+        """(n - m + 1, G), fila k = pronostico iterado desde X[k + m - 1] (ver `ModeloFAR`)."""
         if self.B_ is None:
             raise RuntimeError("Ajustar el modelo antes de predecir.")
         if h < 1:
@@ -120,17 +120,10 @@ class FARGrilla(ModeloFAR):
         X = curvas(X, self.tau.size)
         L, G = self.rezagos_, self.tau.size
         S = self._estado((X - self.mu_) * self._raiz_w)
-        if modo == "iterado":
-            for _ in range(h):
-                nuevo = sum(S[:, i - 1] @ self.B_[a * G:(a + 1) * G] for a, i in enumerate(L))
-                S = np.concatenate([nuevo[:, None], S[:, :-1]], axis=1)
-            z = S[:, 0]
-        elif modo == "directo":
-            B = self.B_ if h == 1 else self._operador(h)
-            z = np.hstack([S[:, i - 1] for i in L]) @ B
-        else:
-            raise ValueError("modo debe ser 'iterado' o 'directo'.")
-        return self.mu_ + z / self._raiz_w
+        for _ in range(h):
+            nuevo = sum(S[:, i - 1] @ self.B_[a * G:(a + 1) * G] for a, i in enumerate(L))
+            S = np.concatenate([nuevo[:, None], S[:, :-1]], axis=1)
+        return self.mu_ + S[:, 0] / self._raiz_w
 
     # ---------- diagnostico ----------
     def radio_espectral(self) -> float:
