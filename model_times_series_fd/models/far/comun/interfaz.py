@@ -37,7 +37,7 @@ Funciones
 
 Clases
 ------
-- `ModeloFAR`: contrato común (clase abstracta) de los estimadores FAR y de las gemelas.
+- `ModeloFAR`: contrato común (clase abstracta) de los FAR, el SARIMA y la persistencia.
     - `ajustar(X)`: estima todo con las curvas del entrenamiento (abstracto).
     - `predecir(X, ...)`: pronostica, iterado a h pasos, desde cada origen con historia completa
       (abstracto).

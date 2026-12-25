@@ -1,4 +1,4 @@
-"""Límites de una banda de predicción a partir de errores, comunes al FAR y al FGARCH.
+"""Límites de una banda de predicción a partir de errores.
 
 Funciones
 ---------

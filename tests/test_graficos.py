@@ -8,14 +8,12 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from model_times_series_fd.graphics import (bosq, cca, descriptivo, etapas, fgarch, ko, rodante)
+from model_times_series_fd.graphics import (bosq, cca, descriptivo, etapas, ko, rodante)
 from model_times_series_fd.models.far.far_bosq import FARBosq
 from model_times_series_fd.models.far.far_cca import FARCanonico, seleccionar_canonico
 from model_times_series_fd.models.far.far_ko import FactoresPredictivos, seleccionar_factores
-from model_times_series_fd.models.garch_funcional import EWMAFuncional, FGARCH11, VarianzaConstante
-from model_times_series_fd.models.gemelas import Ingenuo, T1Nivel
+from model_times_series_fd.models.persistencia import Ingenuo
 from model_times_series_fd.pipelines.etapas import comparar_bases, evaluar_modelos
-from model_times_series_fd.pipelines.fgarch import evaluar_varianza
 from model_times_series_fd.utils.quadrature import Dominio
 
 G, T, I = 12, 120, 80
@@ -40,7 +38,8 @@ def X():
 
 @pytest.fixture(scope="module")
 def ev(X):
-    mods = {"bosq": FARBosq(DOM, [1], 2), "T1": T1Nivel(DOM), "persistencia": Ingenuo(DOM)}
+    mods = {"bosq": FARBosq(DOM, [1], 2), "ko": FactoresPredictivos(DOM, 2, 1e-2, [1]),
+            "persistencia": Ingenuo(DOM)}
     return evaluar_modelos({k: m.ajustar(X[:I]) for k, m in mods.items()}, X, I, DOM, (1, 2), w=10)
 
 
@@ -86,7 +85,7 @@ def test_etapas_de_evaluacion(X, ev):
     v = v[(v.modelo == "bosq") & (v.h == 1) & (v.banda == "puntual")]
     assert dibuja(etapas.metrica_en_ventanas(ev, ["bosq"], U), v["rmse_f"])
     P = ev["perdidas"]
-    assert dibuja(etapas.perdida_acumulada(ev, "bosq", ["T1"], U), np.cumsum(P[("bosq", 1)] - P[("T1", 1)]))
+    assert dibuja(etapas.perdida_acumulada(ev, "bosq", ["ko"], U), np.cumsum(P[("bosq", 1)] - P[("ko", 1)]))
 
 
 def test_diagnostico_de_los_far(X):
@@ -105,28 +104,3 @@ def test_diagnostico_de_los_far(X):
     cca.correlaciones(c)
     cca.pesos(c)
     assert dibuja(cca.cargas(c), c.cargas_[1])
-
-
-def test_fgarch():
-    rng = np.random.default_rng(1)
-    Y = rng.normal(size=(T, G))
-    f = FGARCH11.con_bsplines(DOM, 3).ajustar(Y[:I])
-    mods = {"FGARCH": f, "constante": VarianzaConstante(DOM).ajustar(Y[:I]),
-            "ewma": EWMAFuncional(DOM).ajustar(Y[:I])}
-    e = evaluar_varianza(mods, Y, I, np.zeros((T - I, G)), Y[I:], DOM, w=None)
-    fechas, S2 = U[I:], e["varianzas"]
-    fgarch.sigma_en_tiempo(S2["FGARCH"], fechas, DOM.tau, corte=fechas[5])
-    ax = fgarch.volatilidad_integrada(Y[I:], S2, fechas, DOM.tau)
-    assert dibuja(ax, Y[I:] ** 2 @ DOM.w) and dibuja(ax, S2["ewma"] @ DOM.w)
-    assert dibuja(fgarch.perfil_sigma(S2, DOM.tau, Y[I:]), np.sqrt(S2["constante"]).mean(axis=0))
-    assert dibuja(fgarch.nucleos_fgarch(f, DOM.tau)[0], f.omega())
-    P = e["perdidas"]
-    assert dibuja(fgarch.qlike_acumulado(e, "FGARCH", ["ewma"], fechas),
-                  np.cumsum(P[("FGARCH", 1)] - P[("ewma", 1)]))
-    ax = fgarch.bandas_en_secuencia(e, ["FGARCH"], fechas, G, dias=2)
-    assert dibuja(ax, e["pronosticos"][("FGARCH", 1, "puntual")][1][:2].ravel())
-    fgarch.lyapunov(pd.DataFrame({"modelo": ["FGARCH", "ewma"], "persistencia": [0.9, np.nan],
-                                  "lyapunov_hs": [0.1, np.nan], "lyapunov_producto": [-0.1, np.nan]}))
-    t = pd.DataFrame({"base": ["constante", "ewma", "bspline", "bspline"], "M": [np.nan, np.nan, 3, 4],
-                      "estimador": ["", "", "mco", "mco"], "qlike_val": [1.0, 1.2, 0.9, np.inf]})
-    assert dibuja(fgarch.validacion_qlike(t), [0.9, np.nan])

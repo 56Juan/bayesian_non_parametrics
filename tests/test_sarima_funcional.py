@@ -8,7 +8,7 @@ import pytest
 
 from model_times_series_fd.analisis import exogenas_calendario
 from model_times_series_fd.models.far.far_bosq import FARBosq
-from model_times_series_fd.models.gemelas import Ingenuo
+from model_times_series_fd.models.persistencia import Ingenuo
 from model_times_series_fd.models.sarima_funcional import SARIMAFuncional, seleccionar_sarima
 from model_times_series_fd.models.sarima_funcional.estimacion import (_Problema, estimar,
                                                                       innovaciones)

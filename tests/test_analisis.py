@@ -127,6 +127,10 @@ def test_escala_ida_y_vuelta():
     Y = a_escala_original(X)
     assert np.array_equal(Y, X) and Y is not X
     assert np.allclose(logaritmo(pd.DataFrame(X)), transformar(X, "log"))
+    assert np.array_equal(transformar(X, None), X)
+    for malo in ((-X, "log"), (X, "raiz")):
+        with pytest.raises(ValueError):
+            transformar(*malo)
     with pytest.raises(ValueError):
         a_escala_original(X, "raiz")
 

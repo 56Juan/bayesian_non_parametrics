@@ -10,7 +10,7 @@ from model_times_series_fd.analisis import exogenas_calendario
 from model_times_series_fd.models.far.far_bosq import FARBosq
 from model_times_series_fd.models.far.far_cca import FARCanonico, seleccionar_canonico
 from model_times_series_fd.models.far.far_ko import FactoresPredictivos, seleccionar_factores
-from model_times_series_fd.models.gemelas import Ingenuo
+from model_times_series_fd.models.persistencia import Ingenuo
 from model_times_series_fd.pipelines.etapas import evaluar_modelos, media_semanal
 from model_times_series_fd.utils.quadrature import Dominio
 

@@ -15,8 +15,6 @@ Funciones
   ventana completa.
 - `pronostico_rodante(constructores, X, unidades, ...)`: pronostica con ventana fija, reajustando
   los modelos en cada origen.
-- `constructores_gemelas(gemelas, dominio)`: arma los constructores de las gemelas con sus rezagos
-  ya elegidos.
 """
 
 from __future__ import annotations
@@ -25,9 +23,8 @@ import numpy as np
 import pandas as pd
 
 from .etapas import CorreccionSemanal, media_semanal
-from ..models.gemelas import Ingenuo, Media, T1Nivel, T2UltimoValor, T3PorPunto
 
-__all__ = ["inicio_rodante", "pronostico_rodante", "constructores_gemelas"]
+__all__ = ["inicio_rodante", "pronostico_rodante"]
 
 
 def inicio_rodante(ventana: int, horizontes) -> int:
@@ -139,35 +136,3 @@ def pronostico_rodante(constructores: dict, X, unidades, ventana: int = 365, hor
                     P, LI, LS = pron[(nom, h, b)]
                     P[j], LI[j], LS[j] = p[0] + s, li[0] + s, ls[0] + s
     return {"pronosticos": pron, "i_ini": ini, "ventana": int(ventana)}
-
-
-def constructores_gemelas(gemelas: dict, dominio) -> dict:
-    """Constructores de las gemelas con sus rezagos ya elegidos, para la evaluación rodante.
-
-    Parámetros
-    ----------
-    gemelas : dict[str, ModeloFAR]
-        Las que devuelve `seleccionar_gemelas`.
-    dominio : Dominio
-        Grilla y pesos de cuadratura.
-
-    Devuelve
-    --------
-    dict[str, callable]
-        {nombre: función sin argumentos que devuelve la gemela sin ajustar}.
-
-    Restricciones
-    -------------
-    - TypeError si algún modelo no es una gemela conocida.
-    """
-    out = {}
-    for nombre, g in gemelas.items():
-        if isinstance(g, Media):
-            out[nombre] = lambda: Media(dominio)
-        elif isinstance(g, Ingenuo):
-            out[nombre] = lambda e=g.estacion: Ingenuo(dominio, e)
-        elif isinstance(g, (T1Nivel, T2UltimoValor, T3PorPunto)):
-            out[nombre] = lambda C=type(g), r=list(g.rezagos_): C(dominio, r)
-        else:
-            raise TypeError(f"Gemela desconocida: {nombre} ({type(g).__name__}).")
-    return out

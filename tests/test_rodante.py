@@ -4,10 +4,9 @@ import pytest
 
 from model_times_series_fd.models.far.far_bosq import FARBosq
 from model_times_series_fd.models.far.far_ko import FactoresPredictivos
-from model_times_series_fd.models.gemelas import seleccionar_gemelas
+from model_times_series_fd.models.persistencia import Ingenuo
 from model_times_series_fd.pipelines.etapas import evaluar_modelos, evaluar_pronosticos
-from model_times_series_fd.pipelines.rodante import (constructores_gemelas, inicio_rodante,
-                                                     pronostico_rodante)
+from model_times_series_fd.pipelines.rodante import inicio_rodante, pronostico_rodante
 from model_times_series_fd.utils.quadrature import Dominio
 
 G = 12
@@ -71,16 +70,14 @@ def test_media_semanal_de_la_ventana():
     assert np.allclose(r["pronosticos"][("bosq", 1, "puntual")][0][j - r["i_ini"]], esperado)
 
 
-def test_gemelas_y_metricas_como_el_corte_fijo():
+def test_persistencia_y_metricas_como_el_corte_fijo():
     X, V = serie(), 40
-    gem, _ = seleccionar_gemelas(X[:V], DOM)
-    cons = constructores_gemelas(gem, DOM)
-    assert set(cons) == set(gem)
+    cons = {"persistencia": lambda: Ingenuo(DOM, 1), "semanal": lambda: Ingenuo(DOM, 7), **CONS}
     r = pronostico_rodante(cons, X, U, V, (1,))
     ev = evaluar_pronosticos(r["pronosticos"], X, r["i_ini"], DOM, w=10, observado=X + 0.1)
     p = ev["pronosticos"][("persistencia", 1, "puntual")][0]
     assert np.allclose(p, X[r["i_ini"] - 1:-1])
-    assert len(ev["tabla"]) == len(gem) * 2 and len(ev["tabla_observado"]) == len(gem) * 2
+    assert len(ev["tabla"]) == len(cons) * 2 and len(ev["tabla_observado"]) == len(cons) * 2
     i = 60                                                 # mismo cálculo que evaluar_modelos
     m = FARBosq(DOM, 1, 2).ajustar(X[:i])
     a = evaluar_modelos({"b": m}, X, i, DOM, w=None)

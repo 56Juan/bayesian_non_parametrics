@@ -414,7 +414,7 @@ def nucleo(modelo, rezago: int | None = None, ax=None, titulo: str | None = None
 
     Restricciones
     -------------
-    - No sirve para las gemelas escalares, que no tienen núcleo (NotImplementedError).
+    - No sirve para la persistencia, que no tiene núcleo (NotImplementedError).
     - La escala de color es simétrica y propia de cada gráfico.
     """
     P = modelo.nucleo(rezago)

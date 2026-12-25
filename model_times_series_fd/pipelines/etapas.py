@@ -4,7 +4,7 @@ Cada notebook: 1 parámetros (`guardar_configuracion`), 2 datos y partición
 (`analisis.conjuntos`), 3 base y representación (`comparar_bases`, `representar`),
 4 entrenamiento (en el notebook, con su método; aquí `estacionalidad_semanal`) y
 5 evaluación (`evaluar_modelos`, `resumen_por_horizonte`, `pruebas_dm`,
-`resumen_principal`, `ljung_box_residuos`). Todo lo que se estima usa sólo las filas < i_ini.
+`ljung_box_residuos`). Todo lo que se estima usa sólo las filas < i_ini.
 
 Funciones
 ---------
@@ -33,8 +33,6 @@ Funciones
 - `resumen_por_horizonte(ev, ...)`: tabula las métricas por (h, modelo), con algunas relativas a
   una referencia.
 - `pruebas_dm(ev, modelo, ...)`: aplica Diebold-Mariano a un modelo contra cada rival, por h.
-- `resumen_principal(ev, principal, ...)`: resume por horizonte el modelo principal contra la mejor
-  gemela.
 - `elegir_principales(seleccion, ...)`: elige el modelo principal, por familia y global, según la
   validación.
 - `filtrar_dias(ev, conservar, tau, ...)`: recorta una evaluación a los días que se quieren
@@ -72,7 +70,7 @@ from .pronostico import pronostico_modelo
 __all__ = ["CorreccionSemanal", "guardar_configuracion", "guardar_modelos", "guardar_pronosticos", "nivel_wavelet", "construir_base", "comparar_bases",
            "representar", "media_semanal", "estacionalidad_semanal", "evaluar_modelos", "evaluar_pronosticos", "unir_evaluaciones",
            "unir_bases", "separar_errores", "evaluar_en_original",
-           "resumen_por_horizonte", "pruebas_dm", "resumen_principal", "elegir_principales",
+           "resumen_por_horizonte", "pruebas_dm", "elegir_principales",
            "filtrar_dias", "ljung_box_residuos"]
 
 BASES = ("bspline", "fourier", "splinet", "wavelet", "tramos")
@@ -458,8 +456,7 @@ class CorreccionSemanal:
     i_ini: `self(a)` = S - S_a, así Z + self(a) = X - S_a, la media semanal estimada sólo con las
     filas < a del bloque que empieza en a.
 
-    Se pasa como `pliegue=` a `FARBosq`, `seleccionar_factores`, `seleccionar_canonico` y
-    `seleccionar_gemelas`; es una clase (no una función local) para que el modelo se guarde con
+    Se pasa como `pliegue=` a `FARBosq`, `seleccionar_factores` y `seleccionar_canonico`; es una clase (no una función local) para que el modelo se guarde con
     pickle.
 
     Parámetros
@@ -735,7 +732,7 @@ def unir_bases(evs: dict, tau, nivel: float = 0.95, w: int | None = None, pesos_
     -------------
     - ValueError si alguna no trae la serie observada, o si no comparten serie y días.
     - Para lo relativo a la persistencia hay que decir de qué base: `relativo_a="persistencia|b"`
-      en `resumen_por_horizonte`; en `resumen_principal` esa columna queda NaN.
+      en `resumen_por_horizonte`.
     """
     if not evs:
         raise ValueError("No hay evaluaciones que unir.")
@@ -958,61 +955,6 @@ def pruebas_dm(ev: dict, modelo: str, rivales=None, nucleo: str = "uniforme",
             est, p = diebold_mariano(L, L2, h, nucleo)
             filas.append({"modelo": modelo, "h": h, "rival": riv, "n": L.size, "dm": est,
                           "p_valor": p, "perdida_rel": float(L.mean() / L2.mean() - 1)})
-    return pd.DataFrame(filas)
-
-
-def resumen_principal(ev: dict, principal: str, gemelas: str = r"^T\d", banda: str = "puntual",
-                      nucleo: str = "uniforme", observado: bool = False) -> pd.DataFrame:
-    """Resumen por horizonte del modelo principal contra la mejor gemela.
-
-    La mejor gemela se elige en la prueba, por lo que es un rival conservador. El RMSE_F relativo
-    es contra la persistencia cruda, el mismo denominador que `resumen_por_horizonte`.
-
-    Parámetros
-    ----------
-    ev : dict
-        Evaluación que devuelve `evaluar_modelos` o `evaluar_pronosticos`.
-    principal : str
-        Modelo principal, elegido por validación.
-    gemelas : str, por defecto '^T\\d'
-        Expresión regular con que empiezan los nombres de las gemelas.
-    banda : {"puntual", "simultaneo"}, por defecto 'puntual'
-        Tipo de banda.
-    nucleo : {"uniforme", "bartlett"}, por defecto 'uniforme'
-        Núcleo de la varianza en Diebold-Mariano.
-    observado : bool, por defecto False
-        False usa los errores contra la curva representada (comparar modelos de una base); True,
-        contra la serie observada.
-
-    Devuelve
-    --------
-    pd.DataFrame
-        Una fila por h: rmse_f, rmse_f/persistencia, mejor_gemela, rmse_f_gemela, dm, dm_p_valor,
-        picp, mpiw y winkler.
-
-    Restricciones
-    -------------
-    - KeyError si `principal` no está en la tabla.
-    - ValueError con `observado` si la evaluación no se hizo con la serie observada.
-    - Sin gemelas o sin "persistencia", las columnas correspondientes quedan en None o NaN.
-    """
-    tabla, perdidas = _contra(ev, observado)
-    t = tabla[tabla["banda"] == banda]
-    filas = []
-    for h, th in t.groupby("h"):
-        th = th.set_index("modelo")
-        gem = th[th.index.str.match(gemelas)]
-        g = gem["rmse_f"].idxmin() if len(gem) else None
-        ref = th["rmse_f"].get("persistencia", np.nan)
-        fila = th.loc[principal]
-        est, p = (diebold_mariano(perdidas[(principal, h)], perdidas[(g, h)], h, nucleo)
-                  if g is not None else (np.nan, np.nan))
-        filas.append({"h": h, "rmse_f": fila["rmse_f"],
-                      "rmse_f/persistencia": fila["rmse_f"] / ref,
-                      "mejor_gemela": g,
-                      "rmse_f_gemela": gem["rmse_f"].min() if g is not None else np.nan,
-                      "dm": est, "dm_p_valor": p, "picp": fila["picp"],
-                      "mpiw": fila["mpiw"], "winkler": fila["winkler"]})
     return pd.DataFrame(filas)
 
 

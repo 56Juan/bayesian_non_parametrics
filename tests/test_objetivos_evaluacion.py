@@ -6,11 +6,11 @@ import pytest
 from model_times_series_fd.fit.metricas import picp, rmse_f
 from model_times_series_fd.fit.pruebas import diebold_mariano
 from model_times_series_fd.models.far.far_bosq import FARBosq
-from model_times_series_fd.models.gemelas import Ingenuo, T1Nivel
+from model_times_series_fd.models.far.far_ko import FactoresPredictivos
+from model_times_series_fd.models.persistencia import Ingenuo
 from model_times_series_fd.pipelines.etapas import (evaluar_en_original, evaluar_modelos,
                                                     filtrar_dias, pruebas_dm, representar,
-                                                    resumen_por_horizonte, resumen_principal,
-                                                    separar_errores, unir_bases)
+                                                    resumen_por_horizonte, separar_errores, unir_bases)
 from model_times_series_fd.utils.quadrature import Dominio
 
 G, T, I = 24, 160, 110
@@ -27,28 +27,28 @@ def evs():
     out = {}
     for base, K in (("bspline", 8), ("fourier", 5)):
         X = representar(Y, DOM, I, base, K=K)[0]
-        mods = {"bosq": FARBosq(DOM, [1], 2), "T1": T1Nivel(DOM), "persistencia": Ingenuo(DOM)}
+        mods = {"bosq": FARBosq(DOM, [1], 2), "ko": FactoresPredictivos(DOM, 2, 1e-2, [1]),
+                "persistencia": Ingenuo(DOM)}
         out[base] = evaluar_modelos({k: m.ajustar(X[:I]) for k, m in mods.items()}, X, I, DOM,
                                     (1, 2), 0.9, 20, observado=Y)
     return Y, out
 
 
-def test_dm_y_resumen_contra_lo_observado(evs):
+def test_dm_y_tabla_contra_lo_observado(evs):
     Y, e = evs
     ev = e["bspline"]
-    p = {m: ev["pronosticos"][(m, 1, "puntual")][0] for m in ("bosq", "T1")}
+    p = {m: ev["pronosticos"][(m, 1, "puntual")][0] for m in ("bosq", "ko")}
     for obs, objetivo in ((False, ev["obs"]), (True, Y[I:])):
         L = {m: (objetivo - p[m]) ** 2 @ DOM.w for m in p}
-        d = pruebas_dm(ev, "bosq", ["T1"], observado=obs).set_index("h").loc[1]
-        assert np.allclose((d["dm"], d["p_valor"]), diebold_mariano(L["bosq"], L["T1"], 1))
-        r = resumen_principal(ev, "bosq", observado=obs).set_index("h").loc[1]
-        assert np.isclose(r["rmse_f"], rmse_f(objetivo, p["bosq"], DOM)) and np.isclose(r["dm"], d["dm"])
+        d = pruebas_dm(ev, "bosq", ["ko"], observado=obs).set_index("h").loc[1]
+        assert np.allclose((d["dm"], d["p_valor"]), diebold_mariano(L["bosq"], L["ko"], 1))
+        r = resumen_por_horizonte(ev, tabla="tabla_observado" if obs else "tabla").loc[(1, "bosq")]
+        assert np.isclose(r["rmse_f"], rmse_f(objetivo, p["bosq"], DOM))
 
 
 def test_sin_observado_avisa(evs):
     sin = {k: v for k, v in evs[1]["bspline"].items() if "observado" not in k}
     for f in (lambda: pruebas_dm(sin, "bosq", observado=True),
-              lambda: resumen_principal(sin, "bosq", observado=True),
               lambda: separar_errores(sin, DOM), lambda: unir_bases({"a": sin}, DOM)):
         with pytest.raises(ValueError, match="observada"):
             f()

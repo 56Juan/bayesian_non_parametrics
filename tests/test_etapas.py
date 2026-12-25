@@ -5,16 +5,15 @@ import pandas as pd
 import pytest
 
 from model_times_series_fd.fit.pruebas import diebold_mariano, ljung_box
-from model_times_series_fd.models.far.far_ko import FactoresPredictivos
-from model_times_series_fd.models.gemelas import (Ingenuo, Media, T1Nivel, T2UltimoValor, T3PorPunto,
-                                                  seleccionar_gemelas)
+from model_times_series_fd.models.far.far_bosq import FARBosq
+from model_times_series_fd.models.far.far_ko import FactoresPredictivos, seleccionar_factores
+from model_times_series_fd.models.persistencia import Ingenuo
 from model_times_series_fd.pipelines.etapas import (comparar_bases, construir_base, guardar_modelos,
                                                     guardar_pronosticos,
                                                     estacionalidad_semanal, nivel_wavelet,
                                                     evaluar_modelos, guardar_configuracion,
                                                     ljung_box_residuos, pruebas_dm, representar,
-                                                    resumen_por_horizonte, resumen_principal,
-                                                    unir_evaluaciones)
+                                                    resumen_por_horizonte, unir_evaluaciones)
 from model_times_series_fd.utils.quadrature import Dominio
 
 G = 24
@@ -30,6 +29,12 @@ def far1(T=400, phi=0.6, semilla=0):
     for i in range(1, T):
         X[i] = phi * X[i - 1] + forma @ (rng.normal(size=3) * [1, 0.5, 0.3]) + 0.05 * rng.normal(size=G)
     return X + 2.0
+
+
+def referencias(X):
+    """Persistencia, ingenua semanal y un FAR(1), ajustados."""
+    return {"persistencia": Ingenuo(DOM, 1).ajustar(X), "semanal": Ingenuo(DOM, 7).ajustar(X),
+            "bosq": FARBosq(DOM, 1, 2).ajustar(X)}
 
 
 # ---------------------------------------------------------------- bases
@@ -79,50 +84,20 @@ def test_representar_bases_nuevas_con_opciones():
     assert set(t.base) == {"wavelet", "tramos"}
 
 
-# ---------------------------------------------------------------- gemelas
+# ---------------------------------------------------------------- persistencia
 
-def test_ingenuo_y_media():
+def test_ingenuo():
     X = far1(50)
     p = Ingenuo(DOM, 1).ajustar(X).predecir(X, 3)
     assert np.allclose(p, X)                                  # origen k -> X_k
     s = Ingenuo(DOM, 7).ajustar(X)
     assert np.allclose(s.predecir(X, 2), X[1:50 - 5])          # X_{o+2-7}: estado j = 5
     assert np.allclose(s.predecir(X, 9), X[1:50 - 5])          # k = 14, j = 5
-    assert np.allclose(Media(DOM).ajustar(X).predecir(X[:5]), X.mean(axis=0))
-
-
-def test_t3_recupera_ar_por_punto_y_t1_el_nivel():
-    rng = np.random.default_rng(3)
-    T = 3000
-    phi = np.linspace(0.2, 0.8, G)
-    X = np.zeros((T, G))
-    for i in range(1, T):
-        X[i] = 1.0 + phi * X[i - 1] + rng.normal(size=G)
-    m = T3PorPunto(DOM, [1]).ajustar(X)
-    assert np.allclose(m.phi_[0], phi, atol=0.06)
-    p = m.predecir(X[-3:], 2)
-    assert np.allclose(p, m.c_ + m.phi_[0] * (m.c_ + m.phi_[0] * X[-3:]))
-    t1 = T1Nivel(DOM, [1, 2]).ajustar(X)
-    y = X @ DOM.w
-    yh = t1.c_ + t1.phi_ @ [y[-1], y[-2]]
-    assert np.isclose(t1.predecir(X[-2:], 1)[0] @ DOM.w, yh)
-
-
-def test_t2_iterado_usa_el_ultimo_valor():
-    X = far1(300)
-    m = T2UltimoValor(DOM, [1, 7]).ajustar(X)
-    p = m.predecir(X[-10:], 2)
-    assert p.shape == (4, G)
-    B = m.coef_
-    uno = B[0] + B[1] * X[-1, -1] + B[2] * X[-7, -1]          # curva de t+1
-    assert np.allclose(m.predecir(X[-10:], 1)[-1], uno)
-    assert np.allclose(p[-1], B[0] + B[1] * uno[-1] + B[2] * X[-6, -1])
-
-
-def test_seleccionar_gemelas_ajusta_todas():
-    modelos, tabla = seleccionar_gemelas(far1(300), DOM, pliegues=2)
-    assert set(modelos) == {"media", "persistencia", "semanal", "T1", "T2", "T3"}
-    assert tabla.groupby("gemela").elegido.sum().eq(1).all()
+    assert np.isnan(s.radio_espectral()) and np.isnan(s.proporcion_explicada())
+    with pytest.raises(NotImplementedError):
+        s.nucleo()
+    with pytest.raises(ValueError):
+        Ingenuo(DOM, 0)
 
 
 # ---------------------------------------------------------------- evaluación
@@ -130,46 +105,29 @@ def test_seleccionar_gemelas_ajusta_todas():
 def test_evaluar_modelos_alinea_y_suma_la_estacionalidad():
     X = far1(260)
     i_ini = 200
-    gem, _ = seleccionar_gemelas(X[:i_ini], DOM)
+    ref = referencias(X[:i_ini])
     ko = FactoresPredictivos(DOM, 2, 1e-2).ajustar(X[:i_ini])
-    ev = evaluar_modelos({"KO": ko, **gem}, X, i_ini, DOM, horizontes=(1, 3), w=20)
+    ev = evaluar_modelos({"KO": ko, **ref}, X, i_ini, DOM, horizontes=(1, 3), w=20)
     p, li, ls = ev["pronosticos"][("persistencia", 3, "puntual")]
     assert np.allclose(p, X[i_ini - 3:-3]) and np.all(li <= p) and np.all(p <= ls)
-    assert set(ev["perdidas"]) == {(k, h) for k in ("KO", *gem) for h in (1, 3)}
-    n_filas = 7 * 2 * 2                                   # KO y 6 gemelas, x 2 h, x 2 bandas
+    assert set(ev["perdidas"]) == {(k, h) for k in ("KO", *ref) for h in (1, 3)}
+    n_filas = 4 * 2 * 2                                   # 4 modelos, x 2 h, x 2 bandas
     assert len(ev["tabla"]) == n_filas
-    assert np.allclose(ev["perdidas"][("media", 1)],
-                       (X[i_ini:] - X[:i_ini].mean(0)) ** 2 @ DOM.w)
+    assert np.allclose(ev["perdidas"][("semanal", 1)],
+                       (X[i_ini:] - X[i_ini - 7:-7]) ** 2 @ DOM.w)
     u = pd.date_range("2020-01-01", periods=len(X), freq="D")
     S = estacionalidad_semanal(X, u, i_ini)
-    ev2 = evaluar_modelos({"media_dsem": Media(DOM).ajustar((X - S)[:i_ini])}, X, i_ini, DOM,
+    ev2 = evaluar_modelos({"persistencia_dsem": Ingenuo(DOM).ajustar((X - S)[:i_ini])}, X, i_ini, DOM,
                           w=None, estacional=S)
-    esperado = S[i_ini:] + (X - S)[:i_ini].mean(0)
-    assert np.allclose(ev2["pronosticos"][("media_dsem", 1, "puntual")][0], esperado)
+    esperado = S[i_ini:] + (X - S)[i_ini - 1:-1]
+    assert np.allclose(ev2["pronosticos"][("persistencia_dsem", 1, "puntual")][0], esperado)
     juntas = unir_evaluaciones(ev, ev2)
     assert len(juntas["tabla"]) == n_filas + 2
     r = resumen_por_horizonte(juntas)
     assert np.allclose(r.loc[(1, "persistencia"), "rmse_f/persistencia"], 1.0)
     dm = pruebas_dm(juntas, "KO")
-    assert set(dm.rival) == {"media", "persistencia", "semanal", "T1", "T2", "T3", "media_dsem"}
-    assert len(dm) == 7 + 6                               # h = 1: 7 rivales; h = 3: 6
-
-
-def test_resumen_principal():
-    X = far1(260)
-    i_ini = 200
-    gem, _ = seleccionar_gemelas(X[:i_ini], DOM)
-    ko = FactoresPredictivos(DOM, 2, 1e-2).ajustar(X[:i_ini])
-    ev = evaluar_modelos({"KO": ko, **gem}, X, i_ini, DOM, horizontes=(1, 3), w=None)
-    r = resumen_principal(ev, "KO")
-    assert list(r.h) == [1, 3]
-    t = ev["tabla"][(ev["tabla"].banda == "puntual") & ev["tabla"].modelo.str.match(r"^T\d")]
-    for h, g in r.groupby("h").mejor_gemela.first().items():
-        assert g == t[t.h == h].set_index("modelo").rmse_f.idxmin()     # la mejor en la prueba
-    f = r[r.h == 1].iloc[0]
-    est, _ = diebold_mariano(ev["perdidas"][("KO", 1)], ev["perdidas"][(f.mejor_gemela, 1)], 1)
-    assert np.isclose(f.dm, est)
-
+    assert set(dm.rival) == {"persistencia", "semanal", "bosq", "persistencia_dsem"}
+    assert len(dm) == 4 + 3                               # h = 1: 4 rivales; h = 3: 3
 
 
 def test_estacionalidad_semanal_solo_usa_entrenamiento():
@@ -214,28 +172,20 @@ def test_guardar_configuracion(tmp_path):
     assert leido["CORTE"].startswith("2014-01-01")
 
 
-@pytest.mark.parametrize("Clase", [T1Nivel, T2UltimoValor, T3PorPunto])
-def test_gemelas_sin_nucleo(Clase):
-    m = Clase(DOM, [1]).ajustar(far1(50))
-    assert np.isnan(m.radio_espectral()) and np.isnan(m.proporcion_explicada())
-    with pytest.raises(NotImplementedError):
-        m.nucleo()
-
-
 def test_guardar_modelos_y_pronosticos(tmp_path):
     X = far1(60)
-    mods = {"persistencia": Ingenuo(DOM, 1).ajustar(X[:40]), "media": Media(DOM).ajustar(X[:40])}
+    mods = {"persistencia": Ingenuo(DOM, 1).ajustar(X[:40]), "semanal": Ingenuo(DOM, 7).ajustar(X[:40])}
     ev = evaluar_modelos(mods, X, 40, DOM, horizontes=(1, 2), w=None)
     import pickle
     r = guardar_modelos(mods, tmp_path / "m.pkl")
     assert set(pickle.loads(r.read_bytes())) == set(mods)
     cols = [f"t{g}" for g in range(G)]
     t = pd.read_csv(guardar_pronosticos(ev, pd.date_range("2020-01-01", periods=60), cols,
-                                        tmp_path / "p.csv.gz", con_bandas=["media"]))
+                                        tmp_path / "p.csv.gz", con_bandas=["semanal"]))
     pred = t[(t.valor == "pred") & (t.modelo == "persistencia") & (t.h == 1)]
     assert len(pred) == 20 and np.allclose(pred[cols].to_numpy(), X[39:59], rtol=1e-5)
     assert set(t[t.modelo == "persistencia"].valor) == {"pred"}
-    assert {"li", "ls"} <= set(t[t.modelo == "media"].valor)
+    assert {"li", "ls"} <= set(t[t.modelo == "semanal"].valor)
 
 
 def test_graficos_nuevos_no_fallan():
@@ -264,29 +214,26 @@ def test_evaluar_contra_lo_observado_y_un_solo_denominador():
     O = X + 0.1 * np.random.default_rng(1).normal(size=X.shape)        # observado sin representar
     u = pd.date_range("2020-01-01", periods=len(X), freq="D")
     S = estacionalidad_semanal(X, u, i_ini)
-    gem, _ = seleccionar_gemelas(X[:i_ini], DOM)
-    gd, _ = seleccionar_gemelas((X - S)[:i_ini], DOM)
-    gd = {k + "_dsem": v for k, v in gd.items() if k != "semanal"}
+    ref = referencias(X[:i_ini])
+    rd = {k + "_dsem": v for k, v in referencias((X - S)[:i_ini]).items() if k != "semanal"}
     ev = unir_evaluaciones(
-        evaluar_modelos(gem, X, i_ini, DOM, w=None, observado=O),
-        evaluar_modelos(gd, X, i_ini, DOM, w=None, estacional=S, observado=O))
-    pred = ev["pronosticos"][("T3_dsem", 1, "puntual")][0]
-    assert np.allclose(ev["perdidas_observado"][("T3_dsem", 1)], (O[i_ini:] - pred) ** 2 @ DOM.w)
+        evaluar_modelos(ref, X, i_ini, DOM, w=None, observado=O),
+        evaluar_modelos(rd, X, i_ini, DOM, w=None, estacional=S, observado=O))
+    pred = ev["pronosticos"][("bosq_dsem", 1, "puntual")][0]
+    assert np.allclose(ev["perdidas_observado"][("bosq_dsem", 1)], (O[i_ini:] - pred) ** 2 @ DOM.w)
     t, to = (e.set_index(["modelo", "banda"]).rmse_f for e in (ev["tabla"], ev["tabla_observado"]))
-    assert not np.isclose(t[("T3", "puntual")], to[("T3", "puntual")])
+    assert not np.isclose(t[("bosq", "puntual")], to[("bosq", "puntual")])
     r = resumen_por_horizonte(ev)
     assert np.isclose(r.loc[(1, "persistencia"), "rmse_f/persistencia"], 1.0)
-    assert np.isclose(r.loc[(1, "T3_dsem"), "rmse_f/persistencia"],
-                      t[("T3_dsem", "puntual")] / t[("persistencia", "puntual")])
-    assert np.isclose(r.loc[(1, "T3"), "rmse_f/persistencia"],
-                      t[("T3", "puntual")] / t[("persistencia", "puntual")])
+    assert np.isclose(r.loc[(1, "bosq_dsem"), "rmse_f/persistencia"],
+                      t[("bosq_dsem", "puntual")] / t[("persistencia", "puntual")])
+    assert np.isclose(r.loc[(1, "bosq"), "rmse_f/persistencia"],
+                      t[("bosq", "puntual")] / t[("persistencia", "puntual")])
     ro = resumen_por_horizonte(ev, tabla="tabla_observado")
-    assert np.isclose(ro.loc[(1, "T3"), "rmse_f"], to[("T3", "puntual")])
-    rp = resumen_principal(ev, "T3_dsem")
-    assert np.isclose(rp["rmse_f/persistencia"].iloc[0], r.loc[(1, "T3_dsem"), "rmse_f/persistencia"])
+    assert np.isclose(ro.loc[(1, "bosq"), "rmse_f"], to[("bosq", "puntual")])
     with pytest.raises(ValueError):
-        unir_evaluaciones(evaluar_modelos(gem, X, i_ini, DOM, w=None),
-                          evaluar_modelos(gd, X, i_ini, DOM, w=None, estacional=S, observado=O))
+        unir_evaluaciones(evaluar_modelos(ref, X, i_ini, DOM, w=None),
+                          evaluar_modelos(rd, X, i_ini, DOM, w=None, estacional=S, observado=O))
 
 
 def test_correccion_semanal_por_pliegue_sin_fuga():
@@ -324,9 +271,9 @@ def test_correccion_semanal_por_pliegue_sin_fuga():
     pv = FARBosq(DOM, 1, "prediccion", pliegues=3, pliegue=P).ajustar(Z)
     assert pv.seleccion_.validacion["pliegues"] == 3
     pickle.loads(pickle.dumps(pv))
-    gem, tabla = seleccionar_gemelas(Z, DOM, pliegues=3, pliegue=P)
-    gem0, tabla0 = seleccionar_gemelas(Z, DOM, pliegues=3)
-    assert not np.allclose(tabla.rmse_val, tabla0.rmse_val)
+    con, sin = (seleccionar_factores(Z, DOM, (1, 2), (1e-2,), pliegues=3, pliegue=p)[1].errores
+                for p in (P, None))
+    assert not np.allclose(list(con.values()), list(sin.values()))
 
 
 def test_validacion_con_varios_h_promedia_los_rmse():
@@ -362,14 +309,13 @@ def test_filtrar_dias_recalcula_sobre_los_conservados():
     from model_times_series_fd.pipelines.etapas import filtrar_dias
 
     X = far1(260)
-    gem, _ = seleccionar_gemelas(X[:200], DOM)
-    ev = evaluar_modelos(gem, X, 200, DOM, w=None, observado=X + 0.1)
+    ev = evaluar_modelos(referencias(X[:200]), X, 200, DOM, w=None, observado=X + 0.1)
     c = np.arange(60) % 5 != 0
     f = filtrar_dias(ev, c, DOM)
-    pred = ev["pronosticos"][("T1", 1, "puntual")][0]
+    pred = ev["pronosticos"][("bosq", 1, "puntual")][0]
     t = f["tabla"].set_index(["modelo", "h", "banda"])
-    assert np.isclose(t.loc[("T1", 1, "puntual"), "rmse_f"], rmse_f(X[200:][c], pred[c], DOM))
-    assert np.isclose(np.sqrt(f["perdidas"][("T1", 1)].mean()), rmse_f(X[200:][c], pred[c], DOM))
+    assert np.isclose(t.loc[("bosq", 1, "puntual"), "rmse_f"], rmse_f(X[200:][c], pred[c], DOM))
+    assert np.isclose(np.sqrt(f["perdidas"][("bosq", 1)].mean()), rmse_f(X[200:][c], pred[c], DOM))
     assert f["tabla_observado"].shape == ev["tabla_observado"].shape
     with pytest.raises(ValueError):
         filtrar_dias(ev, c[:-1], DOM)

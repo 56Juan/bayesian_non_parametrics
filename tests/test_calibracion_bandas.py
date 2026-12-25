@@ -8,8 +8,7 @@ from model_times_series_fd.fit.metricas import picp, picp_simultaneo
 from model_times_series_fd.models.far.far_bosq import FARBosq
 from model_times_series_fd.models.far.far_cca import FARCanonico
 from model_times_series_fd.models.far.far_ko import FactoresPredictivos
-from model_times_series_fd.models.garch_funcional import VarianzaConstante
-from model_times_series_fd.models.gemelas import Ingenuo, Media, T1Nivel, T2UltimoValor, T3PorPunto
+from model_times_series_fd.models.persistencia import Ingenuo
 from model_times_series_fd.pipelines.etapas import (CorreccionSemanal, estacionalidad_semanal,
                                                     evaluar_modelos)
 from model_times_series_fd.pipelines.pronostico import pronostico_modelo
@@ -20,9 +19,8 @@ G = 12
 DOM = Dominio(np.arange(1, G + 1) / G)
 MODELOS = {"bosq": lambda: FARBosq(DOM, [1], 3), "bosq_val": lambda: FARBosq(DOM, [1], max_componentes=4),
            "ko": lambda: FactoresPredictivos(DOM, 2, 1e-2, [1, 2]),
-           "cca": lambda: FARCanonico(DOM, 2, 1e-2, [1]), "media": lambda: Media(DOM),
-           "ingenuo": lambda: Ingenuo(DOM, 7), "T1": lambda: T1Nivel(DOM, [1, 2]),
-           "T2": lambda: T2UltimoValor(DOM, [1]), "T3": lambda: T3PorPunto(DOM, [1, 7])}
+           "cca": lambda: FARCanonico(DOM, 2, 1e-2, [1]),
+           "ingenuo": lambda: Ingenuo(DOM, 7)}
 
 
 def far(T, semilla=0):
@@ -107,7 +105,7 @@ def test_rodante_con_validacion_no_usa_el_futuro():
     u = pd.date_range("2024-01-01", periods=120)
     kw = dict(ventana=70, horizontes=(1, 2), desestacionalizar=True, calibracion="validacion",
               opciones_calibracion={"frac_val": 0.4, "pliegues": 2})
-    cons = {"b": lambda: FARBosq(DOM, [1], 2), "T1": lambda: T1Nivel(DOM, [1])}
+    cons = {"b": lambda: FARBosq(DOM, [1], 2), "ko": MODELOS["ko"]}
     a = pronostico_rodante(cons, X, u, **kw)
     Y = X.copy()
     Y[100:] += 50
@@ -134,12 +132,12 @@ def test_nan_en_las_curvas_da_un_error_claro(nombre):
         MODELOS[nombre]().ajustar(X)
 
 
-def test_nan_en_varianza_y_en_cobertura():
+def test_infinito_y_nan_en_cobertura():
     X = far(60)
     N = X.copy()
     N[5, 2] = np.inf
     with pytest.raises(ValueError, match="NaN o infinitos"):
-        VarianzaConstante(DOM).ajustar(N)
+        MODELOS["bosq"]().ajustar(N)
     N[5, 2] = np.nan
     assert np.isnan(picp(N, X - 1, X + 1)) and np.isnan(picp_simultaneo(X, N - 1, X + 1))
     assert picp(X, X - 1, X + 1) == picp_simultaneo(X, X - 1, X + 1) == 1.0
