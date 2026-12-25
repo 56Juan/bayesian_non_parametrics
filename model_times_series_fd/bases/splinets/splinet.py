@@ -26,6 +26,11 @@ Periodica: K = n + 1 (los ultimos `grado` B-splines dan la vuelta).
 Tal como en R, "gram_schmidt" periodica usa la matriz de Gram en banda (`bandmatrix`), sin
 los productos entre los B-splines que dan la vuelta y los primeros: el resultado no es
 exactamente ortonormal.
+
+Clases
+------
+- `BaseSplinet`: B-splines ortonormalizados de soporte casi local, evaluados en la grilla; hereda
+  los métodos de `Suavizador`.
 """
 
 from __future__ import annotations
@@ -43,6 +48,25 @@ METODOS = {"splinet": "spnt", "gram_schmidt": "gsob", "bilateral": "twob"}
 # --- ortogonalizacion (port literal de Splinets) ---
 
 def _grscho(A, H):
+    """Gram-Schmidt de izquierda a derecha sobre las columnas de A (`grscho` de Splinets).
+
+    Parámetros
+    ----------
+    A : np.ndarray (r, m)
+        Matriz cuyas columnas se combinan; con la identidad, la salida son los coeficientes.
+    H : np.ndarray (m, m)
+        Gram de las columnas de A, simétrica y definida positiva.
+
+    Devuelve
+    --------
+    np.ndarray (r, m)
+        Columnas ortonormales en el producto interno H.
+
+    Restricciones
+    -------------
+    - H debe ser definida positiva; si no, aparecen NaN por raíces de números negativos.
+    - No modifica A ni H.
+    """
     A, H = A.astype(float).copy(), H.astype(float).copy()
     nb = H.shape[0]
     B = A.copy()
@@ -56,12 +80,48 @@ def _grscho(A, H):
 
 
 def _symo(X, h):
+    """Ortonormaliza simétricamente un par de columnas de norma uno.
+
+    Parámetros
+    ----------
+    X : np.ndarray (r, 2)
+        Dos columnas de norma uno.
+    h : float
+        Producto interno entre ellas.
+
+    Devuelve
+    --------
+    np.ndarray (r, 2)
+        Par ortonormal, tratado de forma simétrica.
+
+    Restricciones
+    -------------
+    - |h| < 1; con |h| = 1 las columnas son colineales y hay división por cero.
+    """
     a1 = (1 / np.sqrt(1 + h) + 1 / np.sqrt(1 - h)) / 2
     a2 = (1 / np.sqrt(1 + h) - 1 / np.sqrt(1 - h)) / 2
     return np.column_stack([a1 * X[:, 0] + a2 * X[:, 1], a2 * X[:, 0] + a1 * X[:, 1]])
 
 
 def _sgrscho(A, H):
+    """Gram-Schmidt simétrico desde ambos extremos hacia el centro (`sgrscho` de Splinets).
+
+    Parámetros
+    ----------
+    A : np.ndarray (r, m) o None
+        Matriz cuyas columnas se combinan; None equivale a la identidad.
+    H : np.ndarray (m, m)
+        Gram de las columnas de A, simétrica y definida positiva.
+
+    Devuelve
+    --------
+    np.ndarray (r, m)
+        Columnas ortonormales; con A = None, los coeficientes (m, m).
+
+    Restricciones
+    -------------
+    - H debe ser simétrica y definida positiva; no se valida.
+    """
     nb = H.shape[0]
     m = nb // 2
     I = np.eye(nb)
@@ -89,11 +149,56 @@ def _sgrscho(A, H):
 
 
 def _grupos(n, k):
+    """Reparte n posiciones consecutivas en grupos de tamaño k.
+
+    Parámetros
+    ----------
+    n : int
+        Número de posiciones.
+    k : int
+        Tamaño del grupo.
+
+    Devuelve
+    --------
+    np.ndarray (k, n / k)
+        Posiciones 0..n-1, un grupo por columna.
+
+    Restricciones
+    -------------
+    - k debe dividir a n (ValueError de `reshape`).
+    """
     return np.arange(n).reshape(k, -1, order="F")
 
 
 def _motor_diadico(A, H, index, k, toep):
-    """`dyadic_engine`: un nivel de la red."""
+    """Un nivel de la red diádica (`dyadic_engine` de Splinets).
+
+    Ortonormaliza los grupos impares del nivel y les quita a los pares su proyección sobre los
+    vecinos.
+
+    Parámetros
+    ----------
+    A : np.ndarray (d, d)
+        Coeficientes de partida (la identidad).
+    H : np.ndarray (d, d)
+        Gram en el nivel actual.
+    index : np.ndarray de int
+        Columnas que siguen activas en este nivel.
+    k : int
+        Grado del spline; también es el tamaño de cada grupo de la red.
+    toep : bool
+        True si la Gram es Toeplitz (nudos equiespaciados): calcula un grupo y lo repite.
+
+    Devuelve
+    --------
+    tuple[np.ndarray, np.ndarray]
+        (A, H): coeficientes del nivel y Gram para el siguiente, ambos (d, d).
+
+    Restricciones
+    -------------
+    - `index` debe tener un número impar de grupos de tamaño k.
+    - Función interna: no valida sus argumentos.
+    """
     A, H, H0 = A.copy(), H.copy(), H.copy()
     ig = _grupos(index.size, k)
     ng = ig.shape[1]
@@ -145,7 +250,28 @@ def _motor_diadico(A, H, index, k, toep):
 
 
 def _splinet_diadico(A, H, k, toep=False):
-    """`dyadicsplinet`."""
+    """Ortogonalización diádica completa (`dyadicsplinet` de Splinets).
+
+    Parámetros
+    ----------
+    A : np.ndarray (d, d)
+        Matriz cuyas columnas se combinan.
+    H : np.ndarray (d, d)
+        Gram de las columnas.
+    k : int
+        Grado del spline; también es el tamaño de cada grupo de la red.
+    toep : bool, por defecto False
+        True si la Gram es Toeplitz.
+
+    Devuelve
+    --------
+    np.ndarray (d, d)
+        Columnas ortonormales en la red diádica.
+
+    Restricciones
+    -------------
+    - d debe ser k (2^N - 1) para algún entero N (ValueError).
+    """
     A, H = A.astype(float).copy(), H.astype(float).copy()
     d = A.shape[0]
     N = np.log2((d + k) / k)
@@ -162,6 +288,28 @@ def _splinet_diadico(A, H, k, toep=False):
 
 
 def _dyadiag(H, k, toep):
+    """Coeficientes de la splinet para una Gram de cualquier tamaño (`dyadiag` de Splinets).
+
+    Si el tamaño no es diádico, completa la Gram con la identidad, ortogonaliza y recorta.
+
+    Parámetros
+    ----------
+    H : np.ndarray (m, m)
+        Gram en banda de los B-splines normalizados.
+    k : int
+        Grado del spline; también es el tamaño de cada grupo de la red.
+    toep : bool
+        True si la Gram es Toeplitz; sólo se aprovecha cuando el tamaño es diádico.
+
+    Devuelve
+    --------
+    np.ndarray (m, m)
+        Coeficientes, una columna por función.
+
+    Restricciones
+    -------------
+    - H debe ser definida positiva y de ancho de banda <= k; no se valida.
+    """
     m = H.shape[0]
     n = m + k - 1
     N = np.log2((n + 1) / k)
@@ -177,12 +325,48 @@ def _dyadiag(H, k, toep):
 
 
 def _en_banda(H, k):
+    """Anula los elementos de H fuera de la banda |i - j| <= k.
+
+    Parámetros
+    ----------
+    H : np.ndarray (m, m)
+        Matriz a recortar.
+    k : int
+        Ancho de la banda.
+
+    Devuelve
+    --------
+    np.ndarray (m, m)
+        Copia con ceros fuera de la banda.
+
+    Restricciones
+    -------------
+    - `k` >= 0; H no se modifica.
+    """
     i, j = np.indices(H.shape)
     return np.where(np.abs(i - j) <= k, H, 0.0)
 
 
 def _estructura_red(n_so, k):
-    """`net_structure`: filas (Seq_ID, supp_level, tuplet_ID), base 1, sin los ceros."""
+    """Posición de cada función en la red diádica (`net_structure` de Splinets).
+
+    Parámetros
+    ----------
+    n_so : int
+        Número de funciones de la splinet.
+    k : int
+        Grado del spline; también es el tamaño de cada grupo de la red.
+
+    Devuelve
+    --------
+    tuple[np.ndarray, np.ndarray, np.ndarray]
+        (Seq_ID, supp_level, tuplet_ID), en base 1 y sin los ceros de relleno.
+
+    Restricciones
+    -------------
+    - `n_so` >= 1.
+    - Función interna: no valida sus argumentos.
+    """
     n = n_so + k - 1
     N = int(np.ceil(np.log((n + 1) / k) / np.log(2)))
     nU = (k * 2**N - n - 1) // 2
@@ -204,15 +388,52 @@ def _estructura_red(n_so, k):
 
 
 class BaseSplinet(Suavizador):
-    """Splinet de `Splinets` evaluada en la grilla. Atributos: `nudos` (en tau), `soportes_`,
-    `coef_`, `gram_continuo_`.
+    """Splinet evaluada en la grilla: B-splines ortonormalizados de soporte casi local.
 
-    `n_nudos`: periodica o "cero", todos los nudos (extremos incluidos); "extendido", los nudos
-    en [tau_1, tau_G] (sin los agregados). Alternativamente, `K` funciones.
-    `coef_` (nb, K): coeficientes sobre los B-splines normalizados (columna j = funcion j).
-    `soportes_[j]`: intervalos (m, 2) en tau donde la funcion j puede ser no nula (dos tramos
-    si da la vuelta en la periodica; en "extendido" pueden salir de [tau_1, tau_G]).
-    `gram_continuo_`: productos internos L2 en s.
+    `n_nudos`: en la periódica o con borde "cero", todos los nudos (extremos incluidos); en
+    "extendido", los nudos en [tau_1, tau_G] (sin los agregados). Alternativamente, `K` funciones.
+    Los métodos y los bordes se describen en el módulo. El ajuste es el de `Suavizador`.
+
+    Parámetros
+    ----------
+    tau : array-like (G,) o Dominio
+        Grilla de τ, o el `Dominio` que ya trae su ponderación.
+    n_nudos : int o None, por defecto None
+        Número de nudos equiespaciados.
+    K : int o None, por defecto None
+        Número de funciones, alternativa a `n_nudos`.
+    grado : int, por defecto 3
+        Grado de los splines.
+    metodo : {"splinet", "gram_schmidt", "bilateral"}, por defecto 'splinet'
+        Ortogonalización: red diádica, Gram-Schmidt o Gram-Schmidt simétrico.
+    periodica : bool, por defecto False
+        True para splines que dan la vuelta al dominio.
+    borde : {"extendido", "cero"}, por defecto 'extendido'
+        Tratamiento del borde; se ignora si `periodica`.
+    pesos_tau : array-like (G,) o None, por defecto None
+        Ponderación no negativa de las regiones de τ; None es uniforme.
+
+    Atributos
+    ---------
+    nudos : np.ndarray
+        Nudos en la escala de τ.
+    coef_ : np.ndarray (nb, K)
+        Coeficientes sobre los B-splines normalizados (columna j = función j).
+    soportes_ : list[np.ndarray (m, 2)]
+        Intervalos de τ donde la función j puede ser no nula: dos tramos si da la vuelta en la
+        periódica; en "extendido" pueden salir de [tau_1, tau_G].
+    gram_continuo_ : np.ndarray (K, K)
+        Productos internos L2 en s.
+    grado, metodo, periodica, borde, tipo_r : int, str, bool, str, str
+        Configuración; `tipo_r` es el `type` equivalente en R.
+
+    Restricciones
+    -------------
+    - Exactamente uno de `n_nudos` o `K`; `metodo` y `borde` entre los admitidos (ValueError).
+    - Al menos 2 nudos y, contando los agregados, grado + 2 (ValueError); además K <= G.
+    - Con "extendido" la base es ortonormal en la red extendida, no en la grilla; con "cero", una
+      curva que no vale cero en los extremos queda con error de borde.
+    - "gram_schmidt" periódica no es exactamente ortonormal (igual que en R).
     """
 
     nombre = "splinet"
@@ -220,6 +441,16 @@ class BaseSplinet(Suavizador):
     def __init__(self, tau, n_nudos: int | None = None, K: int | None = None, grado: int = 3,
                  metodo: str = "splinet", periodica: bool = False, borde: str = "extendido",
                  pesos_tau=None):
+        """Arma los nudos, ortogonaliza los B-splines y los evalúa en la grilla.
+
+        Parámetros
+        ----------
+        Los de la clase (ver `BaseSplinet`).
+
+        Restricciones
+        -------------
+        - ValueError si la configuración no es válida o hay muy pocos nudos (ver la clase).
+        """
         if metodo not in METODOS:
             raise ValueError(f"metodo debe ser uno de {list(METODOS)}.")
         if borde not in ("extendido", "cero"):
@@ -260,6 +491,27 @@ class BaseSplinet(Suavizador):
     # --- B-splines ---
     @staticmethod
     def _nudos_bsplines(xi, k, periodica):
+        """Nudos de cada B-spline de la base.
+
+        Parámetros
+        ----------
+        xi : np.ndarray (n + 2,)
+            Nudos en la coordenada s, en orden creciente.
+        k : int
+            Grado del spline; también es el tamaño de cada grupo de la red.
+        periodica : bool
+            True agrega los k B-splines que dan la vuelta.
+
+        Devuelve
+        --------
+        list[np.ndarray (k + 2,)]
+            Nudos por B-spline; los que dan la vuelta siguen más allá del último nudo.
+
+        Restricciones
+        -------------
+        - Debe haber al menos k + 2 nudos.
+        - Función interna: no valida sus argumentos.
+        """
         n = xi.size - 2
         nb = [xi[i:i + k + 2] for i in range(n - k + 1)]
         if periodica:
@@ -270,6 +522,26 @@ class BaseSplinet(Suavizador):
 
     @staticmethod
     def _evaluar_bsplines(x, nudos_b, periodo):
+        """Evalúa los B-splines sin normalizar en los puntos x.
+
+        Parámetros
+        ----------
+        x : np.ndarray (r,)
+            Puntos en la coordenada s.
+        nudos_b : list[np.ndarray (k + 2,)]
+            Nudos de cada B-spline.
+        periodo : float o None
+            Período de s; None si la base no es periódica.
+
+        Devuelve
+        --------
+        np.ndarray (r, nb)
+            Un B-spline por columna, con cero fuera de su soporte.
+
+        Restricciones
+        -------------
+        - Los nudos de cada B-spline deben ser no decrecientes y no todos iguales.
+        """
         cols = []
         for nb in nudos_b:
             e = BSpline.basis_element(nb, extrapolate=False)
@@ -281,6 +553,30 @@ class BaseSplinet(Suavizador):
 
     @classmethod
     def _gram(cls, xi, k, nudos_b, periodo):
+        """Gram L2 continua de los B-splines, exacta por Gauss-Legendre en cada tramo.
+
+        Parámetros
+        ----------
+        xi : np.ndarray (n + 2,)
+            Nudos en la coordenada s, en orden creciente.
+        k : int
+            Grado del spline; también es el tamaño de cada grupo de la red.
+        nudos_b : list[np.ndarray (k + 2,)]
+            Nudos de cada B-spline.
+        periodo : float o None
+            Período de s; None si la base no es periódica.
+
+        Devuelve
+        --------
+        np.ndarray (nb, nb)
+            Productos internos en L2 de s.
+
+        Restricciones
+        -------------
+        - Es exacta porque k + 1 nodos integran polinomios de grado 2k + 1 entre nudos
+          consecutivos.
+        - Función interna: no valida sus argumentos.
+        """
         z, wz = np.polynomial.legendre.leggauss(k + 1)
         izq, der = xi[:-1], xi[1:]
         x = ((der - izq)[:, None] * (z + 1) / 2 + izq[:, None]).ravel()
@@ -291,6 +587,35 @@ class BaseSplinet(Suavizador):
     # --- algoritmos de Splinets sobre la Gram normalizada ---
     @staticmethod
     def _coeficientes(Gn, k, n, periodica, tipo, equid):
+        """Coeficientes de las funciones ortonormales sobre los B-splines normalizados.
+
+        Elige el algoritmo de Splinets según el tipo y, en la periódica, agrega las funciones de
+        cierre.
+
+        Parámetros
+        ----------
+        Gn : np.ndarray (nb, nb)
+            Gram de los B-splines normalizados.
+        k : int
+            Grado del spline; también es el tamaño de cada grupo de la red.
+        n : int
+            Número de nudos interiores.
+        periodica : bool
+            True si la base es periódica.
+        tipo : {"gsob", "twob", "spnt"}
+            Tipo de ortogonalización, con los nombres de R.
+        equid : bool
+            True si los nudos son equiespaciados.
+
+        Devuelve
+        --------
+        np.ndarray (nb, K)
+            Una columna de coeficientes por función.
+
+        Restricciones
+        -------------
+        - `tipo` no se valida: cualquier otro valor cae en "spnt".
+        """
         if not periodica:
             H = _en_banda(Gn, k)
             m = H.shape[0]
@@ -325,6 +650,29 @@ class BaseSplinet(Suavizador):
 
     @staticmethod
     def _soportes(C, nudos_b, xi, periodo):
+        """Intervalos donde cada función puede ser no nula.
+
+        Parámetros
+        ----------
+        C : np.ndarray (nb, K)
+            Coeficientes sobre los B-splines.
+        nudos_b : list[np.ndarray (k + 2,)]
+            Nudos de cada B-spline.
+        xi : np.ndarray (n + 2,)
+            Nudos en la coordenada s, en orden creciente.
+        periodo : float
+            Período de s, para partir los soportes que dan la vuelta.
+
+        Devuelve
+        --------
+        list[np.ndarray (m, 2)]
+            Unión de intervalos [inicio, fin] en s, por función.
+
+        Restricciones
+        -------------
+        - Cada columna de C debe tener al menos un coeficiente distinto de cero.
+        - El cero se compara de forma exacta: un residuo de redondeo agranda el soporte.
+        """
         sop = []
         for j in range(C.shape[1]):
             usados = np.flatnonzero(C[:, j] != 0)
@@ -347,18 +695,54 @@ class BaseSplinet(Suavizador):
 
 
 def _completar(Ci, nb):
-    """Coeficientes de la splinet interior sobre los nb B-splines periodicos."""
+    """Coeficientes de la splinet interior sobre los nb B-splines periódicos.
+
+    Parámetros
+    ----------
+    Ci : np.ndarray (ni, m)
+        Coeficientes sobre los B-splines interiores.
+    nb : int
+        Número total de B-splines.
+
+    Devuelve
+    --------
+    np.ndarray (nb, m)
+        Los mismos coeficientes con ceros en los B-splines que dan la vuelta.
+
+    Restricciones
+    -------------
+    - nb >= ni.
+    """
     out = np.zeros((nb, Ci.shape[1]))
     out[:Ci.shape[0]] = Ci
     return out
 
 
 def _cierre(M, Gn, k):
-    """Las k funciones que dan la vuelta en la periodica (twob y spnt de `splinet2`).
+    """Las k funciones que dan la vuelta en la periódica (twob y spnt de `splinet2`).
 
-    M: columnas = funciones de referencia y, al final, los k B-splines normalizados que dan
-    la vuelta. Se les resta su proyeccion sobre las de referencia y se ortonormalizan con
-    `sgrscho`, como en R.
+    A los k B-splines que dan la vuelta se les resta su proyección sobre las funciones de
+    referencia y se ortonormalizan con `sgrscho`, como en R.
+
+    Parámetros
+    ----------
+    M : np.ndarray (nb, d)
+        Columnas: funciones de referencia y, al final, los k B-splines normalizados que dan la
+        vuelta.
+    Gn : np.ndarray (nb, nb)
+        Gram de los B-splines normalizados.
+    k : int
+        Grado del spline; también es el tamaño de cada grupo de la red.
+
+    Devuelve
+    --------
+    np.ndarray (nb, k)
+        Coeficientes de las funciones de cierre.
+
+    Restricciones
+    -------------
+    - Las funciones de referencia deben ser ortonormales en Gn.
+    - Función interna: no valida sus argumentos.
     """
     gram = M.T @ Gn @ M
     A = -gram + 2 * np.diag(np.diag(gram))

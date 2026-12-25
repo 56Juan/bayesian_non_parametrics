@@ -2,6 +2,22 @@
 
 Los de evaluación reciben el dict de `pipelines.fgarch.evaluar_varianza`; `fechas` son las de
 las filas que se grafican.
+
+Funciones
+---------
+- `validacion_qlike(tabla, ...)`: dibuja la QLIKE de validación según M, una línea por (base,
+  estimador).
+- `sigma_en_tiempo(S2, fechas, tau, ...)`: dibuja el mapa de calor de log σ_{t|t-1}(τ), día × τ.
+- `volatilidad_integrada(Y, varianzas, fechas, tau, ...)`: dibuja la volatilidad integrada
+  observada, ∫y_t² dτ, y la condicional, ∫σ²_{t|t-1} dτ.
+- `perfil_sigma(varianzas, tau, ...)`: dibuja la media temporal de σ_{t|t-1}(τ) por modelo.
+- `nucleos_fgarch(modelo, tau, ...)`: dibuja el intercepto δ(τ) y los núcleos α(τ, s) y β(τ, s).
+- `lyapunov(resumen, ...)`: dibuja la persistencia y los exponentes de Lyapunov de cada FGARCH
+  finalista.
+- `qlike_acumulado(ev, modelo, rivales, fechas, ...)`: dibuja la QLIKE acumulada del modelo menos
+  la de cada rival.
+- `bandas_en_secuencia(ev, modelos, fechas, G, ...)`: dibuja días de prueba seguidos: observado,
+  pronóstico de media y la banda de cada modelo.
 """
 
 from __future__ import annotations
@@ -17,9 +33,28 @@ __all__ = ["validacion_qlike", "sigma_en_tiempo", "volatilidad_integrada", "perf
 
 
 def validacion_qlike(tabla: pd.DataFrame, ax=None):
-    """QLIKE de validación según M, una línea por (base, estimador); referencias horizontales.
-    El eje y se corta un poco sobre la peor referencia: los candidatos que explotan (σ² ≈ 0 en
-    algún τ) o no se pudieron ajustar quedan como triángulos en el borde superior."""
+    """QLIKE de validación según M, una línea por (base, estimador).
+
+    Las referencias van como líneas horizontales. El eje y se corta un poco sobre la peor
+    referencia: los candidatos que explotan (σ² ≈ 0 en algún τ) o no se pudieron ajustar quedan
+    como triángulos en el borde superior.
+
+    Parámetros
+    ----------
+    tabla : pd.DataFrame
+        La de `pipelines.fgarch.validar_varianza`.
+    ax : matplotlib.axes.Axes o None, por defecto None
+        Ejes donde dibujar; None crea una figura nueva.
+
+    Devuelve
+    --------
+    matplotlib.axes.Axes
+        Los ejes dibujados.
+
+    Restricciones
+    -------------
+    - La tabla debe traer al menos una referencia ("constante" o "ewma") con QLIKE finita.
+    """
     ax = ax or plt.subplots(figsize=(8, 4))[1]
     refs = tabla[tabla["base"].isin(["constante", "ewma"])]["qlike_val"]
     fg = tabla[~tabla["base"].isin(["constante", "ewma"])]
@@ -45,7 +80,32 @@ def validacion_qlike(tabla: pd.DataFrame, ax=None):
 
 
 def sigma_en_tiempo(S2, fechas, tau, corte=None, ax=None, titulo: str = "σ(τ) condicional"):
-    """Mapa de calor de log σ_{t|t-1}(τ): días en el eje x, τ en el y; línea en `corte`."""
+    """Mapa de calor de log σ_{t|t-1}(τ): días en el eje x, τ en el y.
+
+    Parámetros
+    ----------
+    S2 : array-like (n, G)
+        Varianza condicional por día.
+    fechas : array-like de fechas (n,)
+        Fecha de cada fila.
+    tau : array-like (G,)
+        Grilla de τ para el eje.
+    corte : str, fecha o None, por defecto None
+        Fecha que se marca con una línea, p. ej. el inicio de la prueba.
+    ax : matplotlib.axes.Axes o None, por defecto None
+        Ejes donde dibujar; None crea una figura nueva.
+    titulo : str, por defecto 'σ(τ) condicional'
+        Título del gráfico.
+
+    Devuelve
+    --------
+    matplotlib.axes.Axes
+        Los ejes dibujados.
+
+    Restricciones
+    -------------
+    - S2 estrictamente positiva, con una fila por fecha.
+    """
     fechas = pd.DatetimeIndex(fechas)
     ax = ax or plt.subplots(figsize=(14, 3.6))[1]
     im = ax.pcolormesh(fechas, tau, 0.5 * np.log(np.asarray(S2)).T, shading="nearest",
@@ -58,8 +118,35 @@ def sigma_en_tiempo(S2, fechas, tau, corte=None, ax=None, titulo: str = "σ(τ) 
 
 
 def volatilidad_integrada(Y, varianzas: dict, fechas, tau, corte=None, ax=None, suavizar: int = 1):
-    """∫y_t² dτ (gris) y ∫σ²_{t|t-1} dτ de cada modelo, en escala log; `suavizar` días de media
-    móvil para ∫y²."""
+    """Volatilidad integrada observada, ∫y_t² dτ, y condicional, ∫σ²_{t|t-1} dτ.
+
+    Parámetros
+    ----------
+    Y : array-like (n, G)
+        Curvas de innovación.
+    varianzas : dict[str, array-like (n, G)]
+        {modelo: varianza condicional por día}.
+    fechas : array-like de fechas (n,)
+        Fecha de cada fila.
+    tau : array-like (G,)
+        Grilla de τ para el eje.
+    corte : str, fecha o None, por defecto None
+        Fecha que se marca con una línea, p. ej. el inicio de la prueba.
+    ax : matplotlib.axes.Axes o None, por defecto None
+        Ejes donde dibujar; None crea una figura nueva.
+    suavizar : int, por defecto 1
+        Días de media móvil para ∫y²; 1 no suaviza.
+
+    Devuelve
+    --------
+    matplotlib.axes.Axes
+        Los ejes dibujados.
+
+    Restricciones
+    -------------
+    - Eje y en escala log: las integrales deben ser positivas.
+    - Y y cada varianza deben tener una fila por fecha.
+    """
     w = pesos_normalizados(tau)
     fechas = pd.DatetimeIndex(fechas)
     ax = ax or plt.subplots(figsize=(14, 3.6))[1]
@@ -76,7 +163,32 @@ def volatilidad_integrada(Y, varianzas: dict, fechas, tau, corte=None, ax=None, 
 
 
 def perfil_sigma(varianzas: dict, tau, Y=None, ax=None, titulo: str = "σ(τ) medio en la prueba"):
-    """Media temporal de σ_{t|t-1}(τ) por modelo; con `Y`, la raíz de la media de y² (puntos)."""
+    """Media temporal de σ_{t|t-1}(τ) por modelo.
+
+    Parámetros
+    ----------
+    varianzas : dict[str, array-like (n, G)]
+        {modelo: varianza condicional por día}.
+    tau : array-like (G,)
+        Grilla de τ para el eje.
+    Y : array-like (n, G) o None, por defecto None
+        Innovaciones; agrega la raíz de la media de y² (puntos).
+    ax : matplotlib.axes.Axes o None, por defecto None
+        Ejes donde dibujar; None crea una figura nueva.
+    titulo : str, por defecto 'σ(τ) medio en la prueba'
+        Título del gráfico.
+
+    Devuelve
+    --------
+    matplotlib.axes.Axes
+        Los ejes dibujados.
+
+    Restricciones
+    -------------
+    - Varianzas no negativas y sin NaN.
+    - Por Jensen, la media de σ no supera la raíz de la media de σ²: los puntos pueden quedar sobre
+      las líneas.
+    """
     ax = ax or plt.subplots(figsize=(7, 3.8))[1]
     if Y is not None:
         ax.plot(tau, np.sqrt(np.mean(np.asarray(Y) ** 2, axis=0)), "k.", ms=3, label="√media y²")
@@ -88,7 +200,29 @@ def perfil_sigma(varianzas: dict, tau, Y=None, ax=None, titulo: str = "σ(τ) me
 
 
 def nucleos_fgarch(modelo, tau, axes=None, titulo: str = ""):
-    """δ(τ), α(τ, s) y β(τ, s) en la grilla."""
+    """Intercepto δ(τ) y núcleos α(τ, s) y β(τ, s) en la grilla.
+
+    Parámetros
+    ----------
+    modelo : FGARCH11
+        Modelo ajustado.
+    tau : array-like (G,)
+        Grilla de τ para el eje.
+    axes : arreglo de 3 Axes o None, por defecto None
+        Ejes (δ, α, β); None crea una figura nueva.
+    titulo : str, por defecto ''
+        Prefijo de los títulos.
+
+    Devuelve
+    --------
+    arreglo de matplotlib.axes.Axes
+        Los ejes dibujados.
+
+    Restricciones
+    -------------
+    - El modelo debe estar ajustado. No dibuja el núcleo de la exógena.
+    - Cada núcleo tiene su propia escala de color, simétrica.
+    """
     axes = axes if axes is not None else plt.subplots(1, 3, figsize=(16, 4))[1]
     axes[0].plot(tau, modelo.omega(), c="C0")
     axes[0].set(xlabel="τ", title=f"{titulo} intercepto δ(τ)")
@@ -103,8 +237,28 @@ def nucleos_fgarch(modelo, tau, axes=None, titulo: str = ""):
 
 
 def lyapunov(resumen: pd.DataFrame, ax=None):
-    """Persistencia (radio espectral del operador medio) y exponentes de Lyapunov "hs" y
-    "producto" de cada FGARCH finalista; estacionario si producto < 0."""
+    """Persistencia y exponentes de Lyapunov de cada FGARCH finalista.
+
+    Dibuja la persistencia menos 1 (radio espectral del operador medio) y los exponentes "hs" y
+    "producto"; estacionario si producto < 0.
+
+    Parámetros
+    ----------
+    resumen : pd.DataFrame
+        El de `pipelines.fgarch.finalistas`.
+    ax : matplotlib.axes.Axes o None, por defecto None
+        Ejes donde dibujar; None crea una figura nueva.
+
+    Devuelve
+    --------
+    matplotlib.axes.Axes
+        Los ejes dibujados.
+
+    Restricciones
+    -------------
+    - Debe traer modelo, persistencia, lyapunov_hs y lyapunov_producto; las filas sin este último
+      (las referencias) se omiten.
+    """
     t = resumen.dropna(subset=["lyapunov_producto"])
     ax = ax or plt.subplots(figsize=(9, 3.8))[1]
     x = np.arange(len(t))
@@ -119,7 +273,31 @@ def lyapunov(resumen: pd.DataFrame, ax=None):
 
 
 def qlike_acumulado(ev: dict, modelo: str, rivales, fechas, ax=None):
-    """Σ (QLIKE del modelo − QLIKE del rival) en la prueba; bajando = gana el modelo."""
+    """QLIKE acumulada del modelo menos la de cada rival; bajando = gana el modelo.
+
+    Parámetros
+    ----------
+    ev : dict
+        Evaluación de `pipelines.fgarch.evaluar_varianza`.
+    modelo : str
+        Modelo de interés.
+    rivales : iterable de str
+        Rivales; los que no están en `ev` se omiten.
+    fechas : array-like de fechas
+        Fechas de los días de prueba.
+    ax : matplotlib.axes.Axes o None, por defecto None
+        Ejes donde dibujar; None crea una figura nueva.
+
+    Devuelve
+    --------
+    matplotlib.axes.Axes
+        Los ejes dibujados.
+
+    Restricciones
+    -------------
+    - KeyError si el modelo no está en `ev["perdidas"]`.
+    - Una fecha por día de prueba.
+    """
     P = ev["perdidas"]
     L = P[(modelo, 1)]
     ax = ax or plt.subplots(figsize=(12, 3.4))[1]
@@ -134,7 +312,37 @@ def qlike_acumulado(ev: dict, modelo: str, rivales, fechas, ax=None):
 
 def bandas_en_secuencia(ev: dict, modelos, fechas, G: int, banda: str = "puntual", dias: int = 7,
                         desde: int = 0, ax=None):
-    """`dias` días de prueba seguidos: observado, pronóstico de media y la banda de cada modelo."""
+    """Días de prueba seguidos: observado, pronóstico de media y la banda de cada modelo.
+
+    Parámetros
+    ----------
+    ev : dict
+        Evaluación de `pipelines.fgarch.evaluar_varianza`.
+    modelos : iterable de str
+        Modelos cuyas bandas se dibujan.
+    fechas : array-like de fechas
+        Fechas de los días de prueba.
+    G : int
+        Puntos por día.
+    banda : {"puntual", "simultaneo"}, por defecto 'puntual'
+        Tipo de banda.
+    dias : int, por defecto 7
+        Días seguidos a dibujar.
+    desde : int, por defecto 0
+        Primer día a dibujar, contado desde el inicio de la prueba.
+    ax : matplotlib.axes.Axes o None, por defecto None
+        Ejes donde dibujar; None crea una figura nueva.
+
+    Devuelve
+    --------
+    matplotlib.axes.Axes
+        Los ejes dibujados.
+
+    Restricciones
+    -------------
+    - Lo pedido (modelo, h, banda) debe estar en `ev`; si no, KeyError.
+    - Todos los modelos comparten el pronóstico de media; se dibuja el del último.
+    """
     s = slice(desde, desde + dias)
     obs = ev["obs"][s]
     x = np.arange(obs.size)

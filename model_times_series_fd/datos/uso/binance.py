@@ -1,4 +1,10 @@
-"""Lectura de las velas crudas de Binance (5 min, UTC) desde data/raw."""
+"""Lectura de las velas crudas de Binance (5 min, UTC) desde data/raw.
+
+Funciones
+---------
+- `leer_velas(...)`: lee las velas crudas, indexadas por `open_time` (UTC) y con el calendario
+  completo.
+"""
 
 from __future__ import annotations
 
@@ -10,8 +16,26 @@ __all__ = ["leer_velas"]
 
 
 def leer_velas(ruta=RUTA_BTC, frecuencia: str = "5min") -> pd.DataFrame:
-    """Velas indexadas por `open_time` (UTC), todas las columnas del archivo, con el
-    calendario completo de días enteros cada `frecuencia`: NA donde falta una vela."""
+    """Velas crudas indexadas por `open_time` (UTC), con el calendario completo.
+
+    Parámetros
+    ----------
+    ruta : str o Path, por defecto RUTA_BTC
+        CSV que deja `descargar_velas`.
+    frecuencia : str, por defecto '5min'
+        Paso de la grilla, en la notación de pandas.
+
+    Devuelve
+    --------
+    pd.DataFrame
+        Todas las columnas del archivo, en días enteros cada `frecuencia`; NA donde falta una vela.
+
+    Restricciones
+    -------------
+    - ValueError si `open_time` tiene duplicados o está desordenado.
+    - `frecuencia` debe ser la del archivo: las velas fuera de esa grilla se descartan.
+    - No rellena ni transforma.
+    """
     d = pd.read_csv(ruta)
     d.index = pd.to_datetime(d.pop("open_time"), utc=True, format="ISO8601")
     if d.index.has_duplicates or not d.index.is_monotonic_increasing:

@@ -3,6 +3,13 @@
 Convencion: X (n, G) es la serie completa en orden temporal; la prueba son las filas
 i_ini..n-1. El pronostico del dia j a horizonte h usa solo las filas < j - h + 1,
 es decir, el origen es j - h.
+
+Funciones
+---------
+- `alinear(n, i_ini, h, ...)`: calcula el bloque de historia que da un pronóstico por día de
+  prueba.
+- `pronostico_modelo(modelo, X, i_ini, ...)`: pronostica los días de prueba con un modelo ya
+  ajustado, con o sin banda.
 """
 
 from __future__ import annotations
@@ -13,7 +20,28 @@ __all__ = ["alinear", "pronostico_modelo"]
 
 
 def alinear(n: int, i_ini: int, h: int, m: int = 1) -> slice:
-    """Bloque de historia que, pasado a `predecir`, da un pronostico por dia de prueba."""
+    """Bloque de historia que, pasado a `predecir`, da un pronóstico por día de prueba.
+
+    Parámetros
+    ----------
+    n : int
+        Número total de curvas.
+    i_ini : int
+        Primera fila de prueba; el entrenamiento son las filas < i_ini.
+    h : int
+        Horizonte del pronóstico, en pasos (días).
+    m : int, por defecto 1
+        Rezago máximo del modelo.
+
+    Devuelve
+    --------
+    slice
+        Filas i_ini - h - m + 1 .. n - h - 1.
+
+    Restricciones
+    -------------
+    - ValueError si no hay historia suficiente antes de la prueba para ese h y m.
+    """
     ini = i_ini - h - m + 1
     if ini < 0:
         raise ValueError("No hay historia suficiente antes de la prueba para este h y m.")
@@ -22,7 +50,37 @@ def alinear(n: int, i_ini: int, h: int, m: int = 1) -> slice:
 
 def pronostico_modelo(modelo, X, i_ini: int, h: int = 1, nivel: float | None = None,
                       tipo: str = "puntual", residuos=None):
-    """(pred, li, ls) para los dias i_ini..n-1; li, ls son None si nivel es None."""
+    """Pronóstico de los días de prueba con un modelo ya ajustado, con o sin banda.
+
+    El pronóstico del día j a horizonte h usa sólo las filas hasta j - h.
+
+    Parámetros
+    ----------
+    modelo : ModeloFAR
+        Modelo ajustado con las filas < i_ini.
+    X : array-like (T, G)
+        Curvas en orden temporal, una por fila.
+    i_ini : int
+        Primera fila de prueba; el entrenamiento son las filas < i_ini.
+    h : int, por defecto 1
+        Horizonte del pronóstico, en pasos (días).
+    nivel : float o None, por defecto None
+        Cobertura nominal de la banda; None pronostica sin banda.
+    tipo : {"puntual", "simultaneo"}, por defecto 'puntual'
+        Tipo de banda.
+    residuos : array-like (n_e, G) o None, por defecto None
+        Residuos para calibrar; None usa los de entrenamiento.
+
+    Devuelve
+    --------
+    tuple[np.ndarray, np.ndarray o None, np.ndarray o None]
+        (pred, li, ls), cada uno (n - i_ini, G); li y ls son None si nivel es None.
+
+    Restricciones
+    -------------
+    - El modelo debe estar ajustado sólo con las filas < i_ini; no se puede comprobar aquí.
+    - ValueError si falta historia; RuntimeError si las filas no calzan con los días de prueba.
+    """
     X = np.asarray(X, dtype=float)
     s = alinear(X.shape[0], i_ini, h, getattr(modelo, "m", 1))
     if nivel is None:

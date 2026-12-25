@@ -2,6 +2,32 @@
 
 Los de evaluación reciben el dict de `pipelines.etapas.evaluar_modelos`; `unidades` son las
 fechas de todas las filas (la prueba empieza en ev["i_ini"]).
+
+Funciones
+---------
+- `curvas_y_nivel(X, tau, unidades, i_ini, ...)`: dibuja curvas al azar de entrenamiento y prueba,
+  y el nivel de la serie en el tiempo.
+- `perfil_semanal(X, tau, unidades, i_ini, ...)`: dibuja la curva media de entrenamiento de cada
+  día de la semana.
+- `error_por_K(tabla, ...)`: dibuja el error de reconstrucción contra K, una línea por base.
+- `funciones_base(base, ...)`: dibuja las funciones de la base evaluadas en la grilla.
+- `error_por_tau(errores, tau, ...)`: dibuja el RMSE sobre los días para cada τ, una línea por
+  conjunto de errores.
+- `reconstruccion_dias(X, Xs, tau, unidades, i_ini, ...)`: dibuja la reconstrucción de tres días de
+  prueba: error mediano, el peor y uno imputado.
+- `coeficientes_en_tiempo(C, unidades, i_ini, ...)`: dibuja el mapa de calor día × coeficiente,
+  estandarizado con el entrenamiento.
+- `residuos_por_tau(R, tau, ...)`: dibuja la desviación estándar y la autocorrelación de los
+  residuos por τ.
+- `nucleo(modelo, ...)`: dibuja el núcleo ψ(τ, s) de un rezago.
+- `metricas_por_horizonte(ev, ...)`: dibuja una métrica de cada modelo relativa a una referencia,
+  en barras por h.
+- `pronostico_en_secuencia(ev, modelo, unidades, tau, ...)`: dibuja días de prueba seguidos:
+  observado, pronóstico y banda.
+- `metrica_en_ventanas(ev, modelos, unidades, ...)`: dibuja una métrica en ventanas móviles de la
+  prueba.
+- `perdida_acumulada(ev, modelo, rivales, unidades, ...)`: dibuja la pérdida acumulada del modelo
+  menos la de cada rival.
 """
 
 from __future__ import annotations
@@ -22,8 +48,40 @@ DIAS = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
 
 def curvas_y_nivel(X, tau, unidades, i_ini: int, incompleto=None, n_muestra: int = 40,
                    semilla: int = 0, axes=None):
-    """Izquierda: curvas al azar de entrenamiento y prueba con sus medias. Derecha: nivel
-    ∫X_t en el tiempo, con la prueba sombreada y los días incompletos marcados."""
+    """Curvas al azar de entrenamiento y prueba, y nivel de la serie en el tiempo.
+
+    Izquierda: curvas al azar de cada parte con sus medias. Derecha: nivel ∫X_t en el tiempo, con
+    la prueba sombreada y los días incompletos marcados.
+
+    Parámetros
+    ----------
+    X : array-like (T, G)
+        Curvas en orden temporal, una por fila.
+    tau : array-like (G,)
+        Grilla de τ para el eje.
+    unidades : array-like de fechas (T,)
+        Fecha de cada fila de X.
+    i_ini : int
+        Primera fila de prueba; el entrenamiento son las filas < i_ini.
+    incompleto : array-like de bool (T,) o None, por defecto None
+        Días con puntos imputados, que se marcan.
+    n_muestra : int, por defecto 40
+        Curvas al azar de cada parte.
+    semilla : int, por defecto 0
+        Semilla del muestreo.
+    axes : arreglo de 2 Axes o None, por defecto None
+        Ejes donde dibujar; None crea una figura nueva.
+
+    Devuelve
+    --------
+    arreglo de matplotlib.axes.Axes
+        Los ejes dibujados.
+
+    Restricciones
+    -------------
+    - 0 < i_ini < T.
+    - No valida las formas: los errores de dimensión los da matplotlib o NumPy.
+    """
     X, u = np.asarray(X, float), pd.DatetimeIndex(unidades)
     axes = axes if axes is not None else plt.subplots(1, 2, figsize=(14, 3.8))[1]
     rng = np.random.default_rng(semilla)
@@ -45,7 +103,31 @@ def curvas_y_nivel(X, tau, unidades, i_ini: int, incompleto=None, n_muestra: int
 
 
 def perfil_semanal(X, tau, unidades, i_ini: int, ax=None):
-    """Curva media de entrenamiento de cada día de la semana (la que resta `_dsem`)."""
+    """Curva media de entrenamiento de cada día de la semana (la que resta `_dsem`).
+
+    Parámetros
+    ----------
+    X : array-like (T, G)
+        Curvas en orden temporal, una por fila.
+    tau : array-like (G,)
+        Grilla de τ para el eje.
+    unidades : array-like de fechas (T,)
+        Fecha de cada fila de X.
+    i_ini : int
+        Primera fila de prueba; el entrenamiento son las filas < i_ini.
+    ax : matplotlib.axes.Axes o None, por defecto None
+        Ejes donde dibujar; None crea una figura nueva.
+
+    Devuelve
+    --------
+    matplotlib.axes.Axes
+        Los ejes dibujados.
+
+    Restricciones
+    -------------
+    - Los días de la semana sin datos se omiten.
+    - Usa sólo las filas < i_ini.
+    """
     X, dia = np.asarray(X, float)[:i_ini], pd.DatetimeIndex(unidades)[:i_ini].dayofweek
     ax = ax or plt.subplots(figsize=(6, 3.8))[1]
     colores = plt.cm.viridis(np.linspace(0, 0.9, 7))
@@ -58,7 +140,27 @@ def perfil_semanal(X, tau, unidades, i_ini: int, ax=None):
 
 
 def error_por_K(tabla: pd.DataFrame, columna: str = "error_l2", ax=None):
-    """Error de reconstrucción (`comparar_bases`) contra K, una línea por base."""
+    """Error de reconstrucción contra K, una línea por base.
+
+    Parámetros
+    ----------
+    tabla : pd.DataFrame
+        La de `pipelines.etapas.comparar_bases`.
+    columna : str, por defecto 'error_l2'
+        Columna a graficar: "error_l2", "error_linf_medio", "error_linf_max" o "gcv".
+    ax : matplotlib.axes.Axes o None, por defecto None
+        Ejes donde dibujar; None crea una figura nueva.
+
+    Devuelve
+    --------
+    matplotlib.axes.Axes
+        Los ejes dibujados.
+
+    Restricciones
+    -------------
+    - Eje y en escala log: los valores deben ser positivos.
+    - KeyError si `columna` no existe.
+    """
     ax = ax or plt.subplots(figsize=(7, 3.8))[1]
     for base, t in tabla.groupby("base", sort=False):
         ax.plot(t["K"], t[columna], "o-", ms=3, label=base)
@@ -69,7 +171,26 @@ def error_por_K(tabla: pd.DataFrame, columna: str = "error_l2", ax=None):
 
 
 def funciones_base(base, n_max: int = 30, ax=None):
-    """Funciones de la base evaluadas en la grilla (las primeras `n_max`)."""
+    """Funciones de la base evaluadas en la grilla.
+
+    Parámetros
+    ----------
+    base : Suavizador
+        Base ya construida.
+    n_max : int, por defecto 30
+        Número máximo de funciones a dibujar, desde la primera.
+    ax : matplotlib.axes.Axes o None, por defecto None
+        Ejes donde dibujar; None crea una figura nueva.
+
+    Devuelve
+    --------
+    matplotlib.axes.Axes
+        Los ejes dibujados.
+
+    Restricciones
+    -------------
+    - `base` debe exponer `Phi`, `tau`, `K` y `nombre`.
+    """
     Phi = base.Phi[:, :n_max]
     ax = ax or plt.subplots(figsize=(7, 3.8))[1]
     ax.plot(base.tau, Phi, lw=1)
@@ -80,11 +201,49 @@ def funciones_base(base, n_max: int = 30, ax=None):
 
 
 def _rmse_por_tau(E) -> np.ndarray:
+    """Raíz del error cuadrático medio de cada punto.
+
+    Parámetros
+    ----------
+    E : array-like (n, G)
+        Errores, un día por fila.
+
+    Devuelve
+    --------
+    np.ndarray (G,)
+        RMSE por τ.
+
+    Restricciones
+    -------------
+    - Ignora los NaN; una columna sólo de NaN da NaN.
+    """
     return np.sqrt(np.nanmean(np.asarray(E, float) ** 2, axis=0))
 
 
 def error_por_tau(errores: dict, tau, ax=None, titulo: str = "error por τ"):
-    """sqrt(media sobre días de e_t(τ)²) para cada τ; `errores` = {etiqueta: E (días, G)}."""
+    """RMSE sobre los días para cada τ, una línea por conjunto de errores.
+
+    Parámetros
+    ----------
+    errores : dict[str, array-like (n, G)]
+        {etiqueta: errores por día}.
+    tau : array-like (G,)
+        Grilla de τ para el eje.
+    ax : matplotlib.axes.Axes o None, por defecto None
+        Ejes donde dibujar; None crea una figura nueva.
+    titulo : str, por defecto 'error por τ'
+        Título del gráfico.
+
+    Devuelve
+    --------
+    matplotlib.axes.Axes
+        Los ejes dibujados.
+
+    Restricciones
+    -------------
+    - Los NaN se ignoran al promediar.
+    - No valida las formas: los errores de dimensión los da matplotlib o NumPy.
+    """
     ax = ax or plt.subplots(figsize=(7, 3.8))[1]
     for nom, E in errores.items():
         ax.plot(tau, _rmse_por_tau(E), lw=1.3, label=nom)
@@ -94,8 +253,38 @@ def error_por_tau(errores: dict, tau, ax=None, titulo: str = "error por τ"):
 
 
 def reconstruccion_dias(X, Xs, tau, unidades, i_ini: int, incompleto=None, axes=None):
-    """Tres días de prueba: error L2 de reconstrucción mediano, el peor y (si hay) un día
-    con puntos imputados. Puntos = curva; línea = representación."""
+    """Reconstrucción de tres días de prueba: error mediano, el peor y uno imputado.
+
+    El error es el L2 de reconstrucción; el día con puntos imputados aparece sólo si hay alguno.
+    Puntos = curva; línea = representación.
+
+    Parámetros
+    ----------
+    X : array-like (T, G)
+        Curvas en orden temporal, una por fila.
+    Xs : array-like (T, G)
+        Las mismas curvas, representadas en la base.
+    tau : array-like (G,)
+        Grilla de τ para el eje.
+    unidades : array-like de fechas (T,)
+        Fecha de cada fila de X.
+    i_ini : int
+        Primera fila de prueba; el entrenamiento son las filas < i_ini.
+    incompleto : array-like de bool (T,) o None, por defecto None
+        Días con puntos imputados, que se marcan.
+    axes : arreglo de Axes o None, por defecto None
+        Hasta 3 ejes; None crea una figura nueva.
+
+    Devuelve
+    --------
+    arreglo de matplotlib.axes.Axes
+        Los ejes dibujados.
+
+    Restricciones
+    -------------
+    - X y Xs deben tener la misma forma, sin NaN.
+    - Con menos ejes que días, los que sobran no se dibujan.
+    """
     X, Xs, u = np.asarray(X, float), np.asarray(Xs, float), pd.DatetimeIndex(unidades)
     e = np.sqrt((X[i_ini:] - Xs[i_ini:]) ** 2 @ pesos_normalizados(tau))
     orden = np.argsort(e)
@@ -113,7 +302,31 @@ def reconstruccion_dias(X, Xs, tau, unidades, i_ini: int, incompleto=None, axes=
 
 
 def coeficientes_en_tiempo(C, unidades, i_ini: int, n_max: int = 40, ax=None):
-    """Mapa de calor día × coeficiente (estandarizado con el entrenamiento); línea = corte."""
+    """Mapa de calor día × coeficiente, estandarizado con el entrenamiento.
+
+    Parámetros
+    ----------
+    C : array-like (T, K)
+        Coeficientes, un día por fila.
+    unidades : array-like de fechas (T,)
+        Fecha de cada fila de X.
+    i_ini : int
+        Primera fila de prueba; el entrenamiento son las filas < i_ini.
+    n_max : int, por defecto 40
+        Número máximo de coeficientes a mostrar, desde el primero.
+    ax : matplotlib.axes.Axes o None, por defecto None
+        Ejes donde dibujar; None crea una figura nueva.
+
+    Devuelve
+    --------
+    matplotlib.axes.Axes
+        Los ejes dibujados.
+
+    Restricciones
+    -------------
+    - El color satura en ±3 desviaciones estándar.
+    - La línea vertical es el corte entre entrenamiento y prueba.
+    """
     C = np.asarray(C, float)[:, :n_max]
     m, s = C[:i_ini].mean(axis=0), C[:i_ini].std(axis=0)
     Z = (C - m) / np.where(s > 0, s, 1.0)
@@ -130,8 +343,32 @@ def coeficientes_en_tiempo(C, unidades, i_ini: int, n_max: int = 40, ax=None):
 
 
 def residuos_por_tau(R, tau, rezagos=(1, 7), axes=None):
-    """Residuos (días, G): desviación estándar por τ (izq.) y autocorrelación por τ a los
-    `rezagos` (der.); bandas ±1.96/sqrt(n) de ruido blanco."""
+    """Desviación estándar y autocorrelación de los residuos por τ.
+
+    Izquierda: desviación estándar. Derecha: autocorrelación a los `rezagos`, con la banda
+    ±1.96/sqrt(n) de ruido blanco.
+
+    Parámetros
+    ----------
+    R : array-like (n, G)
+        Residuos en orden temporal.
+    tau : array-like (G,)
+        Grilla de τ para el eje.
+    rezagos : iterable de int, por defecto (1, 7)
+        Rezagos a mostrar, en días.
+    axes : arreglo de 2 Axes o None, por defecto None
+        Ejes donde dibujar; None crea una figura nueva.
+
+    Devuelve
+    --------
+    arreglo de matplotlib.axes.Axes
+        Los ejes dibujados.
+
+    Restricciones
+    -------------
+    - Los días con algún NaN se descartan, lo que puede juntar días no consecutivos.
+    - 1 <= rezagos < n.
+    """
     R = np.asarray(R, float)
     R = R[~np.isnan(R).any(axis=1)]
     axes = axes if axes is not None else plt.subplots(1, 2, figsize=(12, 3.6))[1]
@@ -151,11 +388,34 @@ def residuos_por_tau(R, tau, rezagos=(1, 7), axes=None):
 
 def nucleo(modelo, rezago: int | None = None, ax=None, titulo: str | None = None,
            ponderar: bool = False):
-    """ψ(τ, s) del rezago en la grilla: fila τ (curva pronosticada), columna s (curva de hoy).
+    """Núcleo ψ(τ, s) del rezago: fila τ (curva pronosticada), columna s (curva de hoy).
 
     Con `ponderar`, ψ(τ, s) w(s) / w̄: el peso de X(s) en el pronóstico por paso medio de la
     grilla. En los estimadores en la grilla (KO, CCA) ese peso es suave y ψ sale doble en las
     columnas de los bordes, donde el peso trapezoidal es la mitad.
+
+    Parámetros
+    ----------
+    modelo : ModeloFAR
+        Modelo FAR ajustado.
+    rezago : int o None, por defecto None
+        Rezago a dibujar; None usa el primero.
+    ax : matplotlib.axes.Axes o None, por defecto None
+        Ejes donde dibujar; None crea una figura nueva.
+    titulo : str o None, por defecto None
+        Título; None usa el propio.
+    ponderar : bool, por defecto False
+        True multiplica por el peso relativo de cuadratura.
+
+    Devuelve
+    --------
+    matplotlib.axes.Axes
+        Los ejes dibujados.
+
+    Restricciones
+    -------------
+    - No sirve para las gemelas escalares, que no tienen núcleo (NotImplementedError).
+    - La escala de color es simétrica y propia de cada gráfico.
     """
     P = modelo.nucleo(rezago)
     if ponderar:
@@ -174,7 +434,31 @@ def nucleo(modelo, rezago: int | None = None, ax=None, titulo: str | None = None
 
 def metricas_por_horizonte(ev: dict, metrica: str = "rmse_f", relativo_a: str = "persistencia",
                            banda: str = "puntual", ax=None):
-    """Métrica de cada modelo dividida por la de `relativo_a`, barras por h; < 1 mejor."""
+    """Métrica de cada modelo relativa a una referencia, en barras por h; < 1 es mejor.
+
+    Parámetros
+    ----------
+    ev : dict
+        Evaluación de `pipelines.etapas.evaluar_modelos`.
+    metrica : str, por defecto 'rmse_f'
+        Columna de `ev["tabla"]`.
+    relativo_a : str, por defecto 'persistencia'
+        Modelo de referencia.
+    banda : {"puntual", "simultaneo"}, por defecto 'puntual'
+        Tipo de banda.
+    ax : matplotlib.axes.Axes o None, por defecto None
+        Ejes donde dibujar; None crea una figura nueva.
+
+    Devuelve
+    --------
+    matplotlib.axes.Axes
+        Los ejes dibujados.
+
+    Restricciones
+    -------------
+    - La referencia debe estar en la tabla para cada h; si no, no hay barra.
+    - "< 1 es mejor" sólo vale para métricas en que menos es mejor (no para `picp`).
+    """
     t = ev["tabla"][ev["tabla"]["banda"] == banda].copy()
     ref = t[t["modelo"] == relativo_a].groupby("h")[metrica].first()
     t["rel"] = t[metrica] / ref.reindex(t["h"]).to_numpy()
@@ -192,7 +476,39 @@ def metricas_por_horizonte(ev: dict, metrica: str = "rmse_f", relativo_a: str = 
 
 def pronostico_en_secuencia(ev: dict, modelo: str, unidades, tau, h: int = 1,
                             banda: str = "puntual", dias: int = 7, desde: int = 0, ax=None):
-    """`dias` días de prueba seguidos: observado, pronóstico y banda."""
+    """Días de prueba seguidos: observado, pronóstico y banda.
+
+    Parámetros
+    ----------
+    ev : dict
+        Evaluación de `pipelines.etapas.evaluar_modelos`.
+    modelo : str
+        Modelo a dibujar.
+    unidades : array-like de fechas (T,)
+        Fecha de cada fila de X.
+    tau : array-like (G,)
+        Grilla de τ para el eje.
+    h : int, por defecto 1
+        Horizonte del pronóstico.
+    banda : {"puntual", "simultaneo"}, por defecto 'puntual'
+        Tipo de banda.
+    dias : int, por defecto 7
+        Días seguidos a dibujar.
+    desde : int, por defecto 0
+        Primer día a dibujar, contado desde el inicio de la prueba.
+    ax : matplotlib.axes.Axes o None, por defecto None
+        Ejes donde dibujar; None crea una figura nueva.
+
+    Devuelve
+    --------
+    matplotlib.axes.Axes
+        Los ejes dibujados.
+
+    Restricciones
+    -------------
+    - Lo pedido (modelo, h, banda) debe estar en `ev`; si no, KeyError.
+    - Los pronósticos deben traer banda (li y ls no None).
+    """
     pred, li, ls = ev["pronosticos"][(modelo, h, banda)]
     obs, G = ev["obs"], len(tau)
     s = slice(desde, desde + dias)
@@ -212,7 +528,34 @@ def pronostico_en_secuencia(ev: dict, modelo: str, unidades, tau, h: int = 1,
 
 def metrica_en_ventanas(ev: dict, modelos, unidades, metrica: str = "rmse_f", h: int = 1,
                         banda: str = "puntual", ax=None):
-    """Métrica en ventanas móviles de la prueba (centro de la ventana en el eje x)."""
+    """Métrica en ventanas móviles de la prueba, con el centro de la ventana en el eje x.
+
+    Parámetros
+    ----------
+    ev : dict
+        Evaluación de `pipelines.etapas.evaluar_modelos`.
+    modelos : iterable de str
+        Modelos a dibujar.
+    unidades : array-like de fechas (T,)
+        Fecha de cada fila de X.
+    metrica : str, por defecto 'rmse_f'
+        Columna de `ev["ventanas"]`.
+    h : int, por defecto 1
+        Horizonte del pronóstico.
+    banda : {"puntual", "simultaneo"}, por defecto 'puntual'
+        Tipo de banda.
+    ax : matplotlib.axes.Axes o None, por defecto None
+        Ejes donde dibujar; None crea una figura nueva.
+
+    Devuelve
+    --------
+    matplotlib.axes.Axes
+        Los ejes dibujados.
+
+    Restricciones
+    -------------
+    - `ev["ventanas"]` no puede ser None: evaluar con `w`.
+    """
     v = ev["ventanas"]
     fechas = pd.DatetimeIndex(unidades)[ev["i_ini"]:]
     ax = ax or plt.subplots(figsize=(12, 3.4))[1]
@@ -225,7 +568,35 @@ def metrica_en_ventanas(ev: dict, modelos, unidades, metrica: str = "rmse_f", h:
 
 
 def perdida_acumulada(ev: dict, modelo: str, rivales, unidades, h: int = 1, ax=None):
-    """Σ (||e_t||² del modelo − del rival) en la prueba; bajando = gana el modelo."""
+    """Pérdida acumulada del modelo menos la de cada rival; bajando = gana el modelo.
+
+    Es Σ (||e_t||² del modelo − del rival) en la prueba.
+
+    Parámetros
+    ----------
+    ev : dict
+        Evaluación de `pipelines.etapas.evaluar_modelos`.
+    modelo : str
+        Modelo de interés.
+    rivales : iterable de str
+        Rivales; los que no están en `ev` se omiten.
+    unidades : array-like de fechas (T,)
+        Fecha de cada fila de X.
+    h : int, por defecto 1
+        Horizonte del pronóstico.
+    ax : matplotlib.axes.Axes o None, por defecto None
+        Ejes donde dibujar; None crea una figura nueva.
+
+    Devuelve
+    --------
+    matplotlib.axes.Axes
+        Los ejes dibujados.
+
+    Restricciones
+    -------------
+    - KeyError si el modelo no está en `ev["perdidas"]` para ese h.
+    - `unidades` son las fechas de todas las filas de X, no sólo las de prueba.
+    """
     P = ev["perdidas"]
     fechas = pd.DatetimeIndex(unidades)[ev["i_ini"]:]
     L = P[(modelo, h)]

@@ -5,6 +5,42 @@ Cada notebook: 1 parámetros (`guardar_configuracion`), 2 datos y partición
 4 entrenamiento (en el notebook, con su método; aquí `estacionalidad_semanal`) y
 5 evaluación (`evaluar_modelos`, `resumen_por_horizonte`, `pruebas_dm`,
 `resumen_principal`, `ljung_box_residuos`). Todo lo que se estima usa sólo las filas < i_ini.
+
+Funciones
+---------
+- `guardar_configuracion(cfg, ruta)`: escribe la configuración de una corrida como JSON.
+- `guardar_modelos(modelos, ruta)`: guarda los modelos ajustados en un archivo pickle.
+- `guardar_pronosticos(ev, unidades, columnas, ruta, ...)`: guarda los pronósticos de la prueba en
+  un CSV largo.
+- `nivel_wavelet(G)`: calcula el mayor nivel J <= 5 con G divisible por 2^J.
+- `construir_base(base, tau, K, ...)`: construye el suavizador de la base indicada con K funciones.
+- `comparar_bases(X_ent, tau, Ks, ...)`: calcula el error de reconstrucción y el GCV según la base
+  y K.
+- `representar(X, tau, i_ini, ...)`: representa las curvas en una base, con K fijo o elegido por
+  GCV.
+- `estacionalidad_semanal(X, unidades, i_ini)`: asigna a cada fila la curva media de entrenamiento
+  de su día de la semana.
+- `evaluar_modelos(modelos, X, i_ini, tau, ...)`: pronostica la prueba con cada modelo ya ajustado
+  y calcula sus métricas.
+- `evaluar_pronosticos(pronosticos, X, i_ini, tau, ...)`: calcula las métricas de pronósticos ya
+  hechos.
+- `unir_evaluaciones(*evs)`: junta evaluaciones de la misma prueba (p. ej. con y sin `estacional`).
+- `resumen_por_horizonte(ev, ...)`: tabula las métricas por (h, modelo), con algunas relativas a
+  una referencia.
+- `pruebas_dm(ev, modelo, ...)`: aplica Diebold-Mariano a un modelo contra cada rival, por h.
+- `resumen_principal(ev, principal, ...)`: resume por horizonte el modelo principal contra la mejor
+  gemela.
+- `elegir_principales(seleccion, ...)`: elige el modelo principal, por familia y global, según la
+  validación.
+- `filtrar_dias(ev, conservar, tau, ...)`: recorta una evaluación a los días que se quieren
+  conservar.
+- `ljung_box_residuos(E, tau, ...)`: aplica Ljung-Box al nivel, la norma y la norma² de los
+  residuos.
+
+Clases
+------
+- `CorreccionSemanal`: corrección por pliegue de la media semanal en la validación hacia adelante.
+    - `__call__(a)`: devuelve la corrección del bloque de validación que empieza en la fila a.
 """
 
 from __future__ import annotations
@@ -38,6 +74,22 @@ BASES = ("bspline", "fourier", "splinet", "wavelet", "tramos")
 # ---------------------------------------------------------------- 1. parámetros
 
 def _a_json(v):
+    """Convierte un valor a tipos que admite JSON.
+
+    Parámetros
+    ----------
+    v : object
+        Valor a convertir; recorre dicts, listas, tuplas y conjuntos.
+
+    Devuelve
+    --------
+    dict, list, str, int, float, bool o None
+        Tuplas y conjuntos a listas, arreglos a listas anidadas y cualquier otro objeto a texto.
+
+    Restricciones
+    -------------
+    - Las claves de los dicts pasan a texto. Un NaN se conserva y no es JSON estándar.
+    """
     if isinstance(v, dict):
         return {str(k): _a_json(x) for k, x in v.items()}
     if isinstance(v, (list, tuple, set)):
@@ -52,7 +104,24 @@ def _a_json(v):
 
 
 def guardar_configuracion(cfg: dict, ruta) -> Path:
-    """Escribe `cfg` como JSON (tuplas a listas; fechas y rutas a texto)."""
+    """Escribe la configuración de una corrida como JSON.
+
+    Parámetros
+    ----------
+    cfg : dict
+        Configuración; las tuplas pasan a listas, y las fechas y rutas a texto.
+    ruta : str o Path
+        Archivo de salida.
+
+    Devuelve
+    --------
+    Path
+        La ruta escrita.
+
+    Restricciones
+    -------------
+    - Crea la carpeta si no existe y sobrescribe el archivo.
+    """
     ruta = Path(ruta)
     ruta.parent.mkdir(parents=True, exist_ok=True)
     ruta.write_text(json.dumps(_a_json(cfg), indent=2, ensure_ascii=False), encoding="utf-8")
@@ -60,7 +129,26 @@ def guardar_configuracion(cfg: dict, ruta) -> Path:
 
 
 def guardar_modelos(modelos: dict, ruta) -> Path:
-    """Empaqueta los modelos ajustados ({etiqueta: modelo}) con pickle."""
+    """Guarda los modelos ajustados en un archivo pickle.
+
+    Parámetros
+    ----------
+    modelos : dict
+        {etiqueta: modelo ajustado}.
+    ruta : str o Path
+        Archivo de salida.
+
+    Devuelve
+    --------
+    Path
+        La ruta escrita.
+
+    Restricciones
+    -------------
+    - Los modelos deben ser serializables: un `pliegue` definido como función local no lo es (usar
+      `CorreccionSemanal`).
+    - Crea la carpeta y sobrescribe. Un pickle sólo se debe abrir si es de confianza.
+    """
     ruta = Path(ruta)
     ruta.parent.mkdir(parents=True, exist_ok=True)
     with ruta.open("wb") as f:
@@ -69,10 +157,36 @@ def guardar_modelos(modelos: dict, ruta) -> Path:
 
 
 def guardar_pronosticos(ev: dict, unidades, columnas, ruta, con_bandas=()) -> Path:
-    """Pronósticos de la prueba en CSV largo: fecha (día pronosticado), modelo, h, banda,
-    valor ("pred", "li" o "ls") y una columna por τ, con 6 cifras significativas (comprimido si
-    `ruta` termina en .gz). El puntual va de todos los modelos; las bandas, sólo de los de
-    `con_bandas`."""
+    """Guarda los pronósticos de la prueba en un CSV largo.
+
+    Columnas: fecha (día pronosticado), modelo, h, banda, valor ("pred", "li" o "ls") y una por τ,
+    con 6 cifras significativas. El puntual va de todos los modelos; las bandas, sólo de los de
+    `con_bandas`.
+
+    Parámetros
+    ----------
+    ev : dict
+        Evaluación que devuelve `evaluar_modelos` o `evaluar_pronosticos`.
+    unidades : array-like de fechas (T,)
+        Fecha de cada fila de X.
+    columnas : iterable de str (G,)
+        Nombre de cada punto de la grilla.
+    ruta : str o Path
+        Archivo de salida; se comprime si termina en .gz.
+    con_bandas : iterable de str, por defecto ()
+        Modelos cuyas bandas se guardan.
+
+    Devuelve
+    --------
+    Path
+        La ruta escrita.
+
+    Restricciones
+    -------------
+    - El pronóstico puntual se toma de la banda "puntual": `ev` debe traerla.
+    - Los pronósticos deben ir de i_ini a T - 1, sin días filtrados.
+    - Crea la carpeta y sobrescribe el archivo.
+    """
     fechas = pd.DatetimeIndex(unidades)[ev["i_ini"]:]
     partes = []
     for (modelo, h, banda), (pred, li, ls) in ev["pronosticos"].items():
@@ -96,7 +210,22 @@ def guardar_pronosticos(ev: dict, unidades, columnas, ruta, con_bandas=()) -> Pa
 # ---------------------------------------------------------------- 3. base
 
 def nivel_wavelet(G: int) -> int:
-    """Mayor J <= 5 con G divisible por 2^J (la transformada periódica es ortogonal)."""
+    """Mayor J <= 5 con G divisible por 2^J (la transformada periódica es ortogonal).
+
+    Parámetros
+    ----------
+    G : int
+        Puntos de la grilla.
+
+    Devuelve
+    --------
+    int
+        Nivel entre 0 y 5; 0 si G es impar.
+
+    Restricciones
+    -------------
+    - G >= 1. Un nivel 0 no sirve para `BaseWavelet`, que exige al menos 1.
+    """
     J = 0
     while J < 5 and G % 2 ** (J + 1) == 0:
         J += 1
@@ -104,11 +233,35 @@ def nivel_wavelet(G: int) -> int:
 
 
 def construir_base(base: str, tau, K: int, pesos_tau=None, **opciones):
-    """Suavizador de `base` con K funciones; K inválido para la base da ValueError.
+    """Construye un suavizador de la base indicada con K funciones.
 
-    Opciones: splinet `metodo` ("splinet", "gram_schmidt", "bilateral"), `periodica`, `borde`
-    ("extendido", "cero"); wavelet `familia` ("la8", "d4", "haar", "c6", ...), `nivel`
-    (por defecto `nivel_wavelet(G)`); tramos: K debe dividir a G.
+    Opciones: splinet `metodo` ("splinet", "gram_schmidt", "bilateral"), `periodica` y `borde`
+    ("extendido", "cero"); wavelet `familia` ("la8", "d4", "haar", "c6", ...) y `nivel` (por
+    defecto `nivel_wavelet(G)`); bspline `grado`.
+
+    Parámetros
+    ----------
+    base : {"bspline", "fourier", "splinet", "wavelet", "tramos"}
+        Nombre de la base.
+    tau : array-like (G,) o Dominio
+        Grilla de τ, o el `Dominio` que ya trae su ponderación.
+    K : int
+        Número de funciones.
+    pesos_tau : array-like (G,) o None, por defecto None
+        Ponderación no negativa de las regiones de τ; None es uniforme.
+    **opciones : dict
+        Opciones propias de la base.
+
+    Devuelve
+    --------
+    Suavizador
+        Base evaluada en la grilla.
+
+    Restricciones
+    -------------
+    - Un K inválido para la base da ValueError: Fourier exige K impar, B-spline K >= grado + 1,
+      wavelet un corte de nivel, tramos un divisor de G.
+    - Fourier, wavelet y tramos ignoran sin aviso las opciones que no conocen.
     """
     dom = como_dominio(tau, pesos_tau)
     G = dom.tau.size
@@ -130,13 +283,38 @@ def construir_base(base: str, tau, K: int, pesos_tau=None, **opciones):
 
 def comparar_bases(X_ent, tau, Ks, bases=BASES, X_eval=None, pesos_tau=None,
                    opciones: dict | None = None) -> pd.DataFrame:
-    """Error de reconstrucción según K: L2 (raíz del promedio de ||x - x̂||²), L∞ medio y
-    máximo, más el GCV.
+    """Error de reconstrucción según la base y K, más el GCV.
 
-    El GCV sale de `X_ent`; el error se mide en `X_eval` (por defecto X_ent).
-    Los K inválidos para una base (Fourier par, B-spline con K < 4, wavelet fuera de los
-    cortes de nivel, tramos que no dividen a G) se saltan. `opciones`: {base: opciones de
-    `construir_base`}.
+    El GCV sale de `X_ent`; el error se mide en `X_eval`.
+
+    Parámetros
+    ----------
+    X_ent : array-like (n, G)
+        Curvas de entrenamiento.
+    tau : array-like (G,) o Dominio
+        Grilla de τ, o el `Dominio` que ya trae su ponderación.
+    Ks : iterable de int
+        Valores de K a probar; los inválidos para una base se saltan.
+    bases : iterable de str, por defecto BASES
+        Bases a comparar.
+    X_eval : array-like (n_e, G) o None, por defecto None
+        Curvas donde se mide el error; None usa `X_ent`.
+    pesos_tau : array-like (G,) o None, por defecto None
+        Ponderación no negativa de las regiones de τ; None es uniforme.
+    opciones : dict o None, por defecto None
+        {base: opciones de `construir_base`}.
+
+    Devuelve
+    --------
+    pd.DataFrame
+        Una fila por (base, K): error_l2 (raíz del promedio de ||x - x̂||²), error_linf_medio,
+        error_linf_max y gcv.
+
+    Restricciones
+    -------------
+    - Curvas sin NaN y con G puntos.
+    - Para elegir K sólo vale el GCV o un `X_eval` de entrenamiento.
+    - Todo ValueError se lee como K inválido: un nombre de base mal escrito da una tabla vacía.
     """
     opciones = opciones or {}
     dom = como_dominio(tau, pesos_tau)
@@ -160,9 +338,41 @@ def comparar_bases(X_ent, tau, Ks, bases=BASES, X_eval=None, pesos_tau=None,
 
 def representar(X, tau, i_ini: int, base: str | None = "bspline", K: int | None = None,
                 candidatos=None, pesos_tau=None, opciones: dict | None = None):
-    """(X representada, info). K fijo, o el de menor GCV con las filas < i_ini entre
-    `candidatos` (por defecto 1..G // 2; los inválidos para la base se saltan). `opciones` va a
-    `construir_base`. Cada curva se proyecta con sus propios puntos; base=None deja X como está."""
+    """Representa las curvas en una base, con K fijo o elegido por GCV.
+
+    Cada curva se proyecta con sus propios puntos; K sale sólo de las filas < i_ini.
+
+    Parámetros
+    ----------
+    X : array-like (T, G)
+        Curvas en orden temporal, una por fila.
+    tau : array-like (G,) o Dominio
+        Grilla de τ, o el `Dominio` que ya trae su ponderación.
+    i_ini : int
+        Primera fila de prueba; el entrenamiento son las filas < i_ini.
+    base : str o None, por defecto 'bspline'
+        Base de `construir_base`; None deja X como está.
+    K : int o None, por defecto None
+        Número de funciones; None toma el de menor GCV.
+    candidatos : iterable de int o None, por defecto None
+        Valores de K a probar; None usa 1..G // 2 (los inválidos se saltan).
+    pesos_tau : array-like (G,) o None, por defecto None
+        Ponderación no negativa de las regiones de τ; None es uniforme.
+    opciones : dict o None, por defecto None
+        Opciones de `construir_base` para esa base.
+
+    Devuelve
+    --------
+    tuple[np.ndarray (T, G), dict]
+        (X representada, info) con base, opciones, K, criterio (tabla de GCV o None),
+        error_l2_entrenamiento y suavizador; con base=None, sólo base y K.
+
+    Restricciones
+    -------------
+    - ValueError si K no es válido para la base o ningún candidato lo es.
+    - Sólo usa las filas < i_ini para estimar; el resto únicamente se transforma.
+    - Curvas sin NaN.
+    """
     X = np.asarray(X, dtype=float)
     if base is None:
         return X.copy(), {"base": None, "K": None}
@@ -181,7 +391,28 @@ def representar(X, tau, i_ini: int, base: str | None = "bspline", K: int | None 
 # ---------------------------------------------------------------- 4. entrenamiento
 
 def estacionalidad_semanal(X, unidades, i_ini: int) -> np.ndarray:
-    """(T, G): a cada fila, la curva media de entrenamiento de su día de la semana."""
+    """A cada fila, la curva media de entrenamiento de su día de la semana.
+
+    Parámetros
+    ----------
+    X : array-like (T, G)
+        Curvas en orden temporal, una por fila.
+    unidades : array-like de fechas (T,)
+        Fecha de cada fila de X.
+    i_ini : int
+        Primera fila de prueba; el entrenamiento son las filas < i_ini.
+
+    Devuelve
+    --------
+    np.ndarray (T, G)
+        Media semanal alineada con X, lista para restar.
+
+    Restricciones
+    -------------
+    - `unidades` y X del mismo largo (ValueError).
+    - El entrenamiento debe tener los siete días de la semana; si falta uno, sus filas quedan NaN.
+    - Sólo usa las filas < i_ini para estimar; el resto únicamente se transforma.
+    """
     X = np.asarray(X, dtype=float)
     dia = pd.DatetimeIndex(unidades).dayofweek.to_numpy()
     if dia.size != X.shape[0]:
@@ -191,21 +422,72 @@ def estacionalidad_semanal(X, unidades, i_ini: int) -> np.ndarray:
 
 
 class CorreccionSemanal:
-    """`pliegue` de la validación para modelos ajustados sobre Z = X - S, con S la media
-    semanal de las filas < i_ini: `self(a)` = S - S_a, así Z + self(a) = X - S_a, la media
-    semanal estimada sólo con las filas < a del bloque que empieza en a.
+    """Corrección por pliegue de la media semanal en la validación hacia adelante.
+
+    Es el `pliegue` para modelos ajustados sobre Z = X - S, con S la media semanal de las filas <
+    i_ini: `self(a)` = S - S_a, así Z + self(a) = X - S_a, la media semanal estimada sólo con las
+    filas < a del bloque que empieza en a.
 
     Se pasa como `pliegue=` a `FARBosq`, `seleccionar_factores`, `seleccionar_canonico` y
     `seleccionar_gemelas`; es una clase (no una función local) para que el modelo se guarde con
     pickle.
+
+    Parámetros
+    ----------
+    X : array-like (T, G)
+        Curvas originales, sin restar la media semanal.
+    unidades : array-like de fechas (T,)
+        Fecha de cada fila de X.
+    i_ini : int
+        Primera fila de prueba; el entrenamiento son las filas < i_ini.
+
+    Atributos
+    ---------
+    X : np.ndarray (T, G)
+        Curvas originales.
+    unidades : pd.DatetimeIndex (T,)
+        Fecha de cada fila.
+    S : np.ndarray (T, G)
+        Media semanal con todo el entrenamiento.
+
+    Restricciones
+    -------------
+    - Las de `estacionalidad_semanal`.
+    - El modelo debe ajustarse sobre X - S con esta misma S.
     """
 
     def __init__(self, X, unidades, i_ini: int):
+        """Guarda las curvas y calcula la media semanal del entrenamiento.
+
+        Parámetros
+        ----------
+        Los de la clase (ver `CorreccionSemanal`).
+
+        Restricciones
+        -------------
+        - ValueError si `unidades` y X no tienen el mismo largo.
+        """
         self.X = np.asarray(X, dtype=float)
         self.unidades = pd.DatetimeIndex(unidades)
         self.S = estacionalidad_semanal(self.X, self.unidades, i_ini)
 
     def __call__(self, a: int) -> np.ndarray:
+        """Corrección del bloque de validación que empieza en la fila a.
+
+        Parámetros
+        ----------
+        a : int
+            Primera fila del bloque; sólo se usan las filas < a.
+
+        Devuelve
+        --------
+        np.ndarray (T, G)
+            S - S_a.
+
+        Restricciones
+        -------------
+        - Las filas < a deben cubrir los siete días de la semana; si no, hay NaN.
+        """
         return self.S - estacionalidad_semanal(self.X, self.unidades, int(a))
 
 
@@ -215,23 +497,54 @@ def evaluar_modelos(modelos: dict, X, i_ini: int, tau, horizontes=(1,),
                     nivel: float = 0.95, w: int | None = 30,
                     estacional=None, bandas=("puntual", "simultaneo"), pesos_tau=None,
                     observado=None) -> dict:
-    """Pronóstico de la prueba (filas i_ini..T-1) con cada modelo ya ajustado y sus métricas.
+    """Pronóstico de la prueba con cada modelo ya ajustado y sus métricas.
 
-    `modelos`: {nombre: modelo con el contrato ModeloFAR, ajustado con las filas < i_ini}.
-    Con `estacional` (T, G) los modelos se ajustaron sobre X - estacional: se pronostica
-    esa serie y se le suma `estacional` antes de evaluar contra X. El pronóstico a h pasos es
-    iterado. Las bandas son cuantiles de los residuos de entrenamiento a cada h
-    (`ModeloFAR.intervalos`).
+    Con `estacional` (T, G) los modelos se ajustaron sobre X - estacional: se pronostica esa serie
+    y se le suma `estacional` antes de evaluar contra X. El pronóstico a h pasos es iterado y las
+    bandas son cuantiles de los residuos de entrenamiento a cada h (`ModeloFAR.intervalos`).
 
-    Devuelve {"tabla": métricas globales por (modelo, h, banda), "ventanas": métricas
-    en ventanas móviles de w días (None si w es None), "perdidas": {(modelo, h):
-    ||e_t||² por día}, "pronosticos": {(modelo, h, banda): (pred, li, ls)},
-    "obs": X[i_ini:], "i_ini": i_ini}.
+    X es la curva representada: sirve para comparar modelos de una misma base. `observado`, la
+    serie sin representar (c.X), es el objetivo común para comparar entre bases.
 
-    X es la curva representada: sirve para comparar modelos de una misma base. `observado`
-    (T, G), la serie observada sin representar (c.X), agrega "tabla_observado" y
-    "perdidas_observado" con los mismos pronósticos medidos contra ella: el objetivo común para
-    comparar entre bases.
+    Parámetros
+    ----------
+    modelos : dict[str, ModeloFAR]
+        {nombre: modelo ajustado con las filas < i_ini}.
+    X : array-like (T, G)
+        Curvas en orden temporal, una por fila.
+    i_ini : int
+        Primera fila de prueba; el entrenamiento son las filas < i_ini.
+    tau : array-like (G,) o Dominio
+        Grilla de τ, o el `Dominio` que ya trae su ponderación.
+    horizontes : iterable de int, por defecto (1,)
+        Horizontes a evaluar.
+    nivel : float, por defecto 0.95
+        Cobertura nominal de la banda, en (0, 1).
+    w : int o None, por defecto 30
+        Largo de las ventanas móviles, en días; None no las calcula.
+    estacional : array-like (T, G) o None, por defecto None
+        Componente que se restó antes de ajustar.
+    bandas : iterable de str, por defecto ('puntual', 'simultaneo')
+        Tipos de banda: "puntual" y/o "simultaneo".
+    pesos_tau : array-like (G,) o None, por defecto None
+        Ponderación no negativa de las regiones de τ; None es uniforme.
+    observado : array-like (T, G) o None, por defecto None
+        Serie observada sin representar.
+
+    Devuelve
+    --------
+    dict
+        Con las claves "tabla" (métricas por (modelo, h, banda)), "ventanas" (métricas en ventanas
+        móviles o None), "perdidas" ({(modelo, h): ||e_t||² por día}), "pronosticos" ({(modelo, h,
+        banda): (pred, li, ls)}), "obs" (X[i_ini:]) e "i_ini". Con `observado` agrega
+        "tabla_observado", "perdidas_observado" y "obs_observado".
+
+    Restricciones
+    -------------
+    - `estacional` y `observado` deben tener la forma de X (ValueError).
+    - `estacional` debe estar estimado sólo con las filas < i_ini.
+    - Todos los modelos deben haberse ajustado sobre la misma serie; si no, evaluar por separado y
+      usar `unir_evaluaciones`.
     """
     dom = como_dominio(tau, pesos_tau)
     X = np.asarray(X, dtype=float)
@@ -250,9 +563,40 @@ def evaluar_modelos(modelos: dict, X, i_ini: int, tau, horizontes=(1,),
 
 def evaluar_pronosticos(pronosticos: dict, X, i_ini: int, tau, nivel: float = 0.95,
                         w: int | None = 30, pesos_tau=None, observado=None) -> dict:
-    """Métricas de pronósticos ya hechos {(modelo, h, banda): (pred, li, ls)} de los días
-    i_ini..T-1 contra X[i_ini:] (y contra `observado`, si se da). Mismo dict que
-    `evaluar_modelos`; lo usan el corte fijo y la evaluación rodante."""
+    """Métricas de pronósticos ya hechos de los días i_ini..T-1.
+
+    Lo usan el corte fijo y la evaluación rodante.
+
+    Parámetros
+    ----------
+    pronosticos : dict
+        {(modelo, h, banda): (pred, li, ls)}, cada uno (T - i_ini, G).
+    X : array-like (T, G)
+        Curvas en orden temporal, una por fila.
+    i_ini : int
+        Primera fila evaluada.
+    tau : array-like (G,) o Dominio
+        Grilla de τ, o el `Dominio` que ya trae su ponderación.
+    nivel : float, por defecto 0.95
+        Cobertura nominal de la banda, en (0, 1).
+    w : int o None, por defecto 30
+        Largo de las ventanas móviles, en días; None no las calcula.
+    pesos_tau : array-like (G,) o None, por defecto None
+        Ponderación no negativa de las regiones de τ; None es uniforme.
+    observado : array-like (T, G) o None, por defecto None
+        Serie observada sin representar.
+
+    Devuelve
+    --------
+    dict
+        El mismo de `evaluar_modelos`.
+
+    Restricciones
+    -------------
+    - Cada pronóstico debe tener una fila por día evaluado, y `observado` la forma de X
+      (ValueError).
+    - `w` no puede superar los días evaluados (ValueError).
+    """
     dom = como_dominio(tau, pesos_tau)
     X = np.asarray(X, dtype=float)
     obs = X[i_ini:]
@@ -285,7 +629,23 @@ def evaluar_pronosticos(pronosticos: dict, X, i_ini: int, tau, nivel: float = 0.
 
 
 def unir_evaluaciones(*evs) -> dict:
-    """Junta evaluaciones de la misma prueba (p. ej. con y sin `estacional`)."""
+    """Junta evaluaciones de la misma prueba (p. ej. con y sin `estacional`).
+
+    Parámetros
+    ----------
+    *evs : dict
+        Evaluaciones de `evaluar_modelos` o `evaluar_pronosticos`.
+
+    Devuelve
+    --------
+    dict
+        Una sola evaluación, con las tablas concatenadas y los dicts unidos.
+
+    Restricciones
+    -------------
+    - Todas deben compartir la prueba, y todas o ninguna traer `observado` (ValueError).
+    - Los nombres de modelo no deben repetirse: en los dicts queda el último.
+    """
     if any(not np.array_equal(e["obs"], evs[0]["obs"]) for e in evs):
         raise ValueError("Las evaluaciones no comparten la prueba.")
     vent = [e["ventanas"] for e in evs if e["ventanas"] is not None]
@@ -307,10 +667,37 @@ def unir_evaluaciones(*evs) -> dict:
 def resumen_por_horizonte(ev: dict, metricas=("rmse_f", "mae_f", "winkler", "picp", "mpiw"),
                           banda: str = "puntual", relativo_a: str | None = "persistencia",
                           relativas=("rmse_f", "winkler"), tabla: str = "tabla") -> pd.DataFrame:
-    """Métricas por (h, modelo) en una banda, con `relativas` divididas por las de
-    `relativo_a` en el mismo h (< 1: mejor que esa referencia), el mismo denominador para todos
-    los modelos (con y sin _dsem). `tabla`: "tabla" (contra la curva representada) o
-    "tabla_observado" (contra la serie observada)."""
+    """Métricas por (h, modelo) en una banda, con algunas relativas a una referencia.
+
+    Las `relativas` se dividen por las de `relativo_a` en el mismo h (< 1: mejor que esa
+    referencia), con el mismo denominador para todos los modelos (con y sin _dsem).
+
+    Parámetros
+    ----------
+    ev : dict
+        Evaluación que devuelve `evaluar_modelos` o `evaluar_pronosticos`.
+    metricas : iterable de str, por defecto ('rmse_f', 'mae_f', 'winkler', 'picp', 'mpiw')
+        Métricas a mostrar.
+    banda : {"puntual", "simultaneo"}, por defecto 'puntual'
+        Tipo de banda.
+    relativo_a : str o None, por defecto 'persistencia'
+        Modelo de referencia; None no agrega columnas relativas.
+    relativas : iterable de str, por defecto ('rmse_f', 'winkler')
+        Métricas que se expresan como cociente.
+    tabla : {"tabla", "tabla_observado"}, por defecto 'tabla'
+        Contra la curva representada o contra la serie observada.
+
+    Devuelve
+    --------
+    pd.DataFrame
+        Índice (h, modelo); columnas `metricas` y `<metrica>/<relativo_a>`.
+
+    Restricciones
+    -------------
+    - `relativas` debe estar contenido en `metricas` (KeyError).
+    - Si falta la referencia en algún h, el cociente queda NaN.
+    - "tabla_observado" sólo existe si se evaluó con `observado`.
+    """
     t = ev[tabla][ev[tabla]["banda"] == banda]
     r = t.set_index(["h", "modelo"])[list(metricas)].sort_index()
     if relativo_a is not None:
@@ -322,9 +709,30 @@ def resumen_por_horizonte(ev: dict, metricas=("rmse_f", "mae_f", "winkler", "pic
 
 
 def pruebas_dm(ev: dict, modelo: str, rivales=None, nucleo: str = "uniforme") -> pd.DataFrame:
-    """Diebold-Mariano (HLN) de `modelo` contra cada rival, por h, sobre ||e_t||².
+    """Diebold-Mariano (HLN) de un modelo contra cada rival, por h, sobre ||e_t||².
 
-    dm < 0: `modelo` tiene menor pérdida; perdida_rel = media(modelo) / media(rival) - 1.
+    Parámetros
+    ----------
+    ev : dict
+        Evaluación que devuelve `evaluar_modelos` o `evaluar_pronosticos`.
+    modelo : str
+        Modelo de interés.
+    rivales : iterable de str o None, por defecto None
+        Rivales; None usa todos los demás.
+    nucleo : {"uniforme", "bartlett"}, por defecto 'uniforme'
+        Núcleo de la varianza en Diebold-Mariano.
+
+    Devuelve
+    --------
+    pd.DataFrame
+        Una fila por (h, rival): n, dm, p_valor y perdida_rel = media(modelo) / media(rival) - 1.
+        dm < 0: `modelo` tiene menor pérdida.
+
+    Restricciones
+    -------------
+    - Las pérdidas deben ser de días consecutivos (ver `diebold_mariano`).
+    - No corrige los p-valores por comparaciones múltiples.
+    - Un modelo o rival que no está en `ev` se omite sin aviso.
     """
     P = ev["perdidas"]
     filas = []
@@ -342,10 +750,35 @@ def pruebas_dm(ev: dict, modelo: str, rivales=None, nucleo: str = "uniforme") ->
 
 def resumen_principal(ev: dict, principal: str, gemelas: str = r"^T\d", banda: str = "puntual",
                       nucleo: str = "uniforme") -> pd.DataFrame:
-    """Una fila por h del `principal`: RMSE_F y RMSE_F / persistencia (la cruda, el mismo
-    denominador que `resumen_por_horizonte`), la mejor gemela (modelos cuyo nombre calza con
-    `gemelas`) elegida en la prueba, por lo que es un rival conservador, Diebold-Mariano contra
-    ella y PICP, MPIW y Winkler de la `banda`."""
+    """Resumen por horizonte del modelo principal contra la mejor gemela.
+
+    La mejor gemela se elige en la prueba, por lo que es un rival conservador. El RMSE_F relativo
+    es contra la persistencia cruda, el mismo denominador que `resumen_por_horizonte`.
+
+    Parámetros
+    ----------
+    ev : dict
+        Evaluación que devuelve `evaluar_modelos` o `evaluar_pronosticos`.
+    principal : str
+        Modelo principal, elegido por validación.
+    gemelas : str, por defecto '^T\\d'
+        Expresión regular con que empiezan los nombres de las gemelas.
+    banda : {"puntual", "simultaneo"}, por defecto 'puntual'
+        Tipo de banda.
+    nucleo : {"uniforme", "bartlett"}, por defecto 'uniforme'
+        Núcleo de la varianza en Diebold-Mariano.
+
+    Devuelve
+    --------
+    pd.DataFrame
+        Una fila por h: rmse_f, rmse_f/persistencia, mejor_gemela, rmse_f_gemela, dm, dm_p_valor,
+        picp, mpiw y winkler.
+
+    Restricciones
+    -------------
+    - KeyError si `principal` no está en la tabla.
+    - Sin gemelas o sin "persistencia", las columnas correspondientes quedan en None o NaN.
+    """
     t = ev["tabla"][ev["tabla"]["banda"] == banda]
     filas = []
     for h, th in t.groupby("h"):
@@ -366,15 +799,49 @@ def resumen_principal(ev: dict, principal: str, gemelas: str = r"^T\d", banda: s
 
 
 def elegir_principales(seleccion: pd.DataFrame, margen: float = 0.0) -> tuple[dict, str]:
-    """({familia: modelo}, modelo global) por rmse_val de validación, con desempate por
-    parsimonia: entre los candidatos con rmse_val <= mínimo * (1 + `margen`) gana el de menos
-    rezagos y, a igual número, el de menor d. `seleccion`: columnas modelo, familia, rezagos
-    (lista o su texto), d y rmse_val."""
+    """Modelo principal por familia y global, según la validación.
+
+    Desempata por parsimonia: entre los candidatos con rmse_val <= mínimo * (1 + `margen`) gana el
+    de menos rezagos y, a igual número, el de menor d.
+
+    Parámetros
+    ----------
+    seleccion : pd.DataFrame
+        Columnas modelo, familia, rezagos (lista o su texto), d y rmse_val.
+    margen : float, por defecto 0.0
+        Tolerancia relativa sobre el mínimo, >= 0.
+
+    Devuelve
+    --------
+    tuple[dict, str]
+        ({familia: modelo}, modelo global).
+
+    Restricciones
+    -------------
+    - rmse_val debe venir de la validación, nunca de la prueba.
+    - Al menos un rmse_val no NaN por familia; si no, IndexError.
+    """
     t = seleccion.copy()
     t["_n_rez"] = [len(r) if isinstance(r, (list, tuple)) else len(str(r).strip("[]").split(","))
                    for r in t["rezagos"]]
 
     def mejor(g):
+        """Mejor modelo de un grupo, con el desempate por parsimonia.
+
+        Parámetros
+        ----------
+        g : pd.DataFrame
+            Filas de `seleccion` de una familia, o todas.
+
+        Devuelve
+        --------
+        str
+            Nombre del modelo elegido.
+
+        Restricciones
+        -------------
+        - El grupo debe tener al menos un rmse_val no NaN.
+        """
         g = g[g["rmse_val"] <= g["rmse_val"].min() * (1 + margen)]
         return g.sort_values(["_n_rez", "d", "rmse_val"], kind="stable")["modelo"].iloc[0]
 
@@ -382,10 +849,34 @@ def elegir_principales(seleccion: pd.DataFrame, margen: float = 0.0) -> tuple[di
 
 
 def filtrar_dias(ev: dict, conservar, tau, nivel: float = 0.95, pesos_tau=None) -> dict:
-    """`ev` con sólo los días evaluados donde `conservar` (bool, un valor por fila de
-    `ev["obs"]`) es verdadero: tablas, pérdidas y pronósticos recortados (sin ventanas). Para
-    la sensibilidad sin días atípicos (p. ej. feriados); las pruebas sobre días no consecutivos
-    son aproximadas."""
+    """Evaluación recortada a los días que se quieren conservar.
+
+    Es para la sensibilidad sin días atípicos (p. ej. feriados): recorta tablas, pérdidas y
+    pronósticos, sin ventanas.
+
+    Parámetros
+    ----------
+    ev : dict
+        Evaluación que devuelve `evaluar_modelos` o `evaluar_pronosticos`.
+    conservar : array-like de bool
+        Un valor por fila de `ev["obs"]`; True conserva el día.
+    tau : array-like (G,) o Dominio
+        Grilla de τ, o el `Dominio` que ya trae su ponderación.
+    nivel : float, por defecto 0.95
+        Cobertura nominal de la banda, en (0, 1).
+    pesos_tau : array-like (G,) o None, por defecto None
+        Ponderación no negativa de las regiones de τ; None es uniforme.
+
+    Devuelve
+    --------
+    dict
+        La misma estructura de `ev`, con "ventanas" en None y la máscara en "conservar".
+
+    Restricciones
+    -------------
+    - `conservar` debe tener un valor por día evaluado (ValueError) y al menos un True.
+    - Las pruebas sobre días no consecutivos son aproximadas.
+    """
     dom = como_dominio(tau, pesos_tau)
     c = np.asarray(conservar, dtype=bool)
     if c.shape != (ev["obs"].shape[0],):
@@ -409,8 +900,32 @@ def filtrar_dias(ev: dict, conservar, tau, nivel: float = 0.95, pesos_tau=None) 
 
 
 def ljung_box_residuos(E, tau, rezagos=(7, 14), pesos_tau=None) -> pd.DataFrame:
-    """Ljung-Box sobre tres resúmenes de los residuos E (n, G): el nivel ∫e_t (dinámica
-    lineal no capturada), la norma ||e_t|| y su cuadrado (heterocedasticidad)."""
+    """Ljung-Box sobre tres resúmenes escalares de los residuos.
+
+    El nivel ∫e_t (dinámica lineal no capturada), la norma ||e_t|| y su cuadrado
+    (heterocedasticidad).
+
+    Parámetros
+    ----------
+    E : array-like (n, G)
+        Residuos en orden temporal.
+    tau : array-like (G,) o Dominio
+        Grilla de τ, o el `Dominio` que ya trae su ponderación.
+    rezagos : iterable de int, por defecto (7, 14)
+        Números de autocorrelaciones a probar.
+    pesos_tau : array-like (G,) o None, por defecto None
+        Ponderación no negativa de las regiones de τ; None es uniforme.
+
+    Devuelve
+    --------
+    pd.DataFrame
+        Una fila por (serie, rezagos): Q y p_valor.
+
+    Restricciones
+    -------------
+    - 1 <= rezagos < n (ValueError) y residuos sin NaN.
+    - Son pruebas sobre resúmenes: no detectan dependencia que sólo cambia la forma.
+    """
     dom = como_dominio(tau, pesos_tau)
     E = np.asarray(E, dtype=float)
     norma2 = E**2 @ dom.w

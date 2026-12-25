@@ -13,6 +13,17 @@ los pesos normalizados (como el pipeline R): con los trapezoidales de una grilla
 escala es sqrt(G - 1) y Phi^T W Phi = I salvo por los dos puntos de borde de peso 1/2; con
 pesos uniformes, sqrt(G) y Phi^T W Phi = I exacta. La truncacion es lineal por niveles:
 K vale G / 2^J (solo aproximacion), G / 2^(J-1) (mas W_J), ..., G.
+
+Funciones
+---------
+- `filtro(familia)`: devuelve los filtros de escala y de wavelet con la convención de R `wavelets`.
+- `transformada(X, familia, nivel)`: calcula la transformada wavelet discreta periódica de las
+  columnas de X.
+
+Clases
+------
+- `BaseWavelet`: wavelets ortonormales con borde periódico, evaluadas en la grilla; hereda los
+  métodos de `Suavizador`.
 """
 
 from __future__ import annotations
@@ -33,7 +44,22 @@ FAMILIAS |= {f"c{6 * m}": (f"coif{m}", "dec_lo") for m in range(1, 6)}
 
 
 def filtro(familia: str) -> tuple[np.ndarray, np.ndarray]:
-    """(g, h): filtros de escala y de wavelet con la convencion de R `wavelets`."""
+    """Filtros de escala y de wavelet con la convención de R `wavelets`.
+
+    Parámetros
+    ----------
+    familia : str
+        Nombre de la familia en R: "haar", "d4", "la8", "c6", ... (claves de `FAMILIAS`).
+
+    Devuelve
+    --------
+    tuple[np.ndarray, np.ndarray]
+        (g, h): filtro de escala y de wavelet, ambos de largo L.
+
+    Restricciones
+    -------------
+    - ValueError si `familia` no está en `FAMILIAS`.
+    """
     if familia not in FAMILIAS:
         raise ValueError(f"familia desconocida: {familia!r}; opciones: {sorted(FAMILIAS)}.")
     nombre, cual = FAMILIAS[familia]
@@ -43,7 +69,26 @@ def filtro(familia: str) -> tuple[np.ndarray, np.ndarray]:
 
 
 def _nivel(V, g, h):
-    """Un paso de la piramide sobre las columnas de V (M, n)."""
+    """Un paso de la pirámide sobre las columnas de V.
+
+    Parámetros
+    ----------
+    V : np.ndarray (M, n)
+        Coeficientes de escala del nivel anterior, una señal por columna.
+    g : np.ndarray (L,)
+        Filtro de escala.
+    h : np.ndarray (L,)
+        Filtro de wavelet.
+
+    Devuelve
+    --------
+    tuple[np.ndarray, np.ndarray]
+        (W, V) del nivel siguiente, cada uno (M / 2, n).
+
+    Restricciones
+    -------------
+    - M debe ser par; no se valida. El borde es periódico.
+    """
     M = V.shape[0]
     t = np.arange(M // 2)
     idx = (2 * t[:, None] + 1 - np.arange(g.size)[None, :]) % M      # (M/2, L)
@@ -51,7 +96,27 @@ def _nivel(V, g, h):
 
 
 def transformada(X, familia: str, nivel: int) -> list[np.ndarray]:
-    """DWT periodica de las columnas de X (G, n): [V_J, W_J, ..., W_1]."""
+    """Transformada wavelet discreta periódica de las columnas de X.
+
+    Parámetros
+    ----------
+    X : array-like (G, n)
+        Señales, una por columna (al revés que las curvas del paquete).
+    familia : str
+        Familia de `FAMILIAS`.
+    nivel : int
+        Número de niveles J.
+
+    Devuelve
+    --------
+    list[np.ndarray]
+        [V_J, W_J, ..., W_1], de grueso a fino; en total, G filas.
+
+    Restricciones
+    -------------
+    - G debe ser divisible por 2^nivel; aquí no se valida (lo hace `BaseWavelet`).
+    - ValueError si la familia no existe.
+    """
     g, h = filtro(familia)
     V = np.asarray(X, dtype=float)
     W = []
@@ -62,13 +127,64 @@ def transformada(X, familia: str, nivel: int) -> list[np.ndarray]:
 
 
 class BaseWavelet(Suavizador):
-    """Wavelet periodica en la grilla. Atributos: `familia`, `nombre_pywt`, `nivel`,
-    `g`, `h`, `escala`, `bloques_` (etiqueta V_J/W_j de cada columna), `cortes_` (K validos)."""
+    """Base de wavelets ortonormales con borde periódico, evaluada en la grilla.
+
+    Local en tiempo y en escala. La truncación es lineal por niveles: K sólo puede cortar entre
+    niveles. El ajuste es el de `Suavizador`.
+
+    Parámetros
+    ----------
+    tau : array-like (G,) o Dominio
+        Grilla de τ, o el `Dominio` que ya trae su ponderación.
+    familia : str, por defecto 'la8'
+        Familia de `FAMILIAS` (nombres de R).
+    nivel : int, por defecto 3
+        Número de niveles J de la transformada.
+    K : int o None, por defecto None
+        Funciones que se conservan, de grueso a fino; None usa las G.
+    pesos_tau : array-like (G,) o None, por defecto None
+        Ponderación no negativa de las regiones de τ; None es uniforme.
+
+    Atributos
+    ---------
+    familia, nombre_pywt : str
+        Nombre de la familia en R y en PyWavelets.
+    nivel : int
+        Número de niveles.
+    g, h : np.ndarray (L,)
+        Filtros de escala y de wavelet.
+    T_ : np.ndarray (G, G)
+        Matriz ortogonal de la transformada completa.
+    escala : float
+        Factor que lleva las filas de `T_` a norma L2 uno.
+    bloques_ : np.ndarray (K,)
+        Etiqueta V_J o W_j de cada columna.
+    cortes_ : list[int]
+        Valores válidos de K.
+
+    Restricciones
+    -------------
+    - `nivel` >= 1 y G divisible por 2^nivel (ValueError).
+    - K debe ser uno de `cortes_` (ValueError).
+    - Supone una grilla regular; con pesos trapezoidales la ortonormalidad falla sólo en los dos
+      puntos de borde.
+    """
 
     nombre = "wavelet"
 
     def __init__(self, tau, familia: str = "la8", nivel: int = 3, K: int | None = None,
                  pesos_tau=None):
+        """Arma la matriz de la transformada, la trunca en K y la escala.
+
+        Parámetros
+        ----------
+        Los de la clase (ver `BaseWavelet`).
+
+        Restricciones
+        -------------
+        - ValueError si G no es divisible por 2^nivel, si K no es un corte válido o si la familia
+          no existe.
+        """
         t = np.asarray(getattr(tau, "tau", tau), dtype=float)
         G = t.size
         if nivel < 1 or G % 2**nivel:

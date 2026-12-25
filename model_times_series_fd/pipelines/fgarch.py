@@ -10,6 +10,29 @@ Convención: X (T, G) son las curvas; la prueba son las filas i_ini..T-1. Las in
 (N, G) son los residuos del modelo de media: en entrenamiento, en muestra (filas `filas` de X,
 desde el rezago máximo); en la prueba, el error de pronóstico a un paso. Y[k0:] son los días de
 prueba. Todo lo que se estima (media, FAR, base, parámetros, cuantiles) usa sólo filas < i_ini.
+
+Funciones
+---------
+- `transformar(X, ...)`: aplica la transformación de la serie (ninguna o log), punto a punto.
+- `innovaciones_media(X, unidades, i_ini, tau, ...)`: ajusta el modelo de media y devuelve sus
+  curvas de innovación.
+- `construir_fgarch(tau, base, M, ...)`: construye un FGARCH(1,1) sin ajustar sobre una base de M
+  funciones.
+- `candidatos_fgarch(Ms, ...)`: arma la lista de candidatos (base, M, estimador) para
+  `validar_varianza`.
+- `perdida_qlike(Y, S2, tau, ...)`: calcula la QLIKE funcional de cada día.
+- `validar_varianza(Y_ent, tau, candidatos, ...)`: calcula la QLIKE de validación hacia adelante de
+  cada candidato y de las referencias.
+- `finalistas(tabla, Y_ent, tau, ...)`: reajusta con todo el entrenamiento el mejor M de cada
+  (base, estimador).
+- `evaluar_varianza(modelos, Y, k0, pred, obs, tau, ...)`: calcula en la prueba la varianza a un
+  paso y las bandas pred + σ·cuantil, con sus métricas.
+- `pruebas_dm_qlike(ev, modelo, ...)`: aplica Diebold-Mariano a la QLIKE diaria de un modelo contra
+  cada rival.
+- `ljung_box_estandarizados(ev, tau, ...)`: aplica Ljung-Box a las innovaciones de prueba
+  estandarizadas, e = y / σ.
+- `guardar_pronosticos_varianza(ev, fechas, columnas, ruta, ...)`: guarda varianzas, media y bandas
+  de la prueba en un CSV largo.
 """
 
 from __future__ import annotations
@@ -43,7 +66,25 @@ _NO_NEGATIVAS = ("bspline", "tramos")
 # ---------------------------------------------------------------- 1. transformación
 
 def transformar(X, transformacion: str | None = None) -> np.ndarray:
-    """X sin cambios (None) o log X (exige X > 0). Punto a punto: no hay look-ahead."""
+    """Transformación punto a punto de las curvas; no hay look-ahead.
+
+    Parámetros
+    ----------
+    X : array-like (T, G)
+        Curvas en la escala original.
+    transformacion : {None, "log"}, por defecto None
+        None deja X sin cambios; "log" es el logaritmo natural.
+
+    Devuelve
+    --------
+    np.ndarray (T, G)
+        Curvas transformadas, siempre una copia.
+
+    Restricciones
+    -------------
+    - "log" exige X > 0 (ValueError); otra transformación da ValueError.
+    - Los NaN se conservan.
+    """
     X = np.asarray(X, dtype=float)
     if transformacion is None:
         return X.copy()
@@ -60,13 +101,42 @@ def innovaciones_media(X, unidades, i_ini: int, tau, rezagos=(1, 7), desestacion
                        componentes="prediccion", pesos_tau=None, **validacion) -> dict:
     """Modelo de media ajustado con las filas < i_ini y sus curvas de innovación.
 
-    Media: (opcional) la curva media de entrenamiento del día de la semana, S, más un FAR de
-    Bosq sobre X - S con `rezagos` (None: sin FAR; la media es S o, sin desestacionalizar, la
-    curva media de entrenamiento). `validacion` va a `FARBosq` (max_componentes, frac_val,
-    pliegues, h_val).
+    Media: (opcional) la curva media de entrenamiento del día de la semana, S, más un FAR de Bosq
+    sobre X - S. Las innovaciones son la entrada del FGARCH.
 
-    Devuelve {"modelo", "S", "Y" (N, G), "filas" (fila de X de cada innovación), "k0" (primera
-    innovación de prueba), "pred" (pronóstico de X[i_ini:] a un paso), "obs" (X[i_ini:])}.
+    Parámetros
+    ----------
+    X : array-like (T, G)
+        Curvas en orden temporal, una por fila.
+    unidades : array-like de fechas (T,)
+        Fecha de cada fila de X.
+    i_ini : int
+        Primera fila de prueba; el entrenamiento son las filas < i_ini.
+    tau : array-like (G,) o Dominio
+        Grilla de τ, o el `Dominio` que ya trae su ponderación.
+    rezagos : iterable de int o None, por defecto (1, 7)
+        Rezagos del FAR; None no usa FAR: la media es S o, sin desestacionalizar, la curva media de
+        entrenamiento.
+    desestacionalizar : bool, por defecto True
+        True resta la media semanal de entrenamiento.
+    componentes : int, float o "prediccion", por defecto 'prediccion'
+        Truncamiento del FAR (ver `FARBosq`).
+    pesos_tau : array-like (G,) o None, por defecto None
+        Ponderación no negativa de las regiones de τ; None es uniforme.
+    **validacion : dict
+        max_componentes, frac_val, pliegues y h_val de `FARBosq`.
+
+    Devuelve
+    --------
+    dict
+        "modelo", "S", "Y" (N, G), "filas" (fila de X de cada innovación), "k0" (primera innovación
+        de prueba), "pred" (pronóstico de X[i_ini:] a un paso), "obs" (X[i_ini:]) e "i_ini".
+
+    Restricciones
+    -------------
+    - `rezagos` debe ser una lista o tupla, no un entero.
+    - En entrenamiento son residuos en muestra; en la prueba, errores de pronóstico a un paso.
+    - Sólo usa las filas < i_ini para estimar; el resto únicamente se transforma.
     """
     dom = como_dominio(tau, pesos_tau)
     X = np.asarray(X, dtype=float)
@@ -96,10 +166,39 @@ def construir_fgarch(tau, base: str, M: int, estimador: str = "mco", Y_ent=None,
                      opciones: dict | None = None, **kw) -> FGARCH11:
     """FGARCH(1,1) sin ajustar sobre una base de M funciones.
 
-    "bspline" (`FGARCH11.con_bsplines`, grado min(3, M - 1)) y "tramos" son no negativas:
-    MCO con cotas o QML. "fourier", "splinet" y "wavelet" (vía `construir_base`) tienen signos:
-    sólo MCO, sin cotas. "fpca": autofunciones de la covarianza de y² de `Y_ent`
-    (`FGARCH11.con_fpca`, intercepto δ̃). Una combinación inválida da ValueError.
+    "bspline" (`FGARCH11.con_bsplines`, grado min(3, M - 1)) y "tramos" son no negativas: MCO con
+    cotas o QML. "fourier", "splinet" y "wavelet" (vía `construir_base`) tienen signos: sólo MCO,
+    sin cotas. "fpca": autofunciones de la covarianza de y² de `Y_ent` (`FGARCH11.con_fpca`,
+    intercepto δ̃).
+
+    Parámetros
+    ----------
+    tau : array-like (G,) o Dominio
+        Grilla de τ, o el `Dominio` que ya trae su ponderación.
+    base : str
+        Una de `BASES_FGARCH`.
+    M : int
+        Número de funciones.
+    estimador : {"mco", "qml"}, por defecto 'mco'
+        Criterio de estimación.
+    Y_ent : array-like (T, G) o None, por defecto None
+        Innovaciones de entrenamiento; obligatorias con "fpca".
+    pesos_tau : array-like (G,) o None, por defecto None
+        Ponderación no negativa de las regiones de τ; None es uniforme.
+    opciones : dict o None, por defecto None
+        Opciones de `construir_base`; no se usan en "bspline" ni "fpca".
+    **kw : dict
+        Otras opciones de `FGARCH11`.
+
+    Devuelve
+    --------
+    FGARCH11
+        Modelo sin ajustar.
+
+    Restricciones
+    -------------
+    - ValueError ante una combinación inválida de base, M y estimador, o si falta `Y_ent` con
+      "fpca".
     """
     dom = como_dominio(tau, pesos_tau)
     if base == "bspline":
@@ -115,7 +214,25 @@ def construir_fgarch(tau, base: str, M: int, estimador: str = "mco", Y_ent=None,
 
 
 def candidatos_fgarch(Ms: dict, estimadores=("mco", "qml")) -> list[dict]:
-    """[{base, M, estimador}]: `Ms` {base: M candidatos}; QML sólo en bases no negativas."""
+    """Lista de candidatos (base, M, estimador) para `validar_varianza`.
+
+    Parámetros
+    ----------
+    Ms : dict[str, iterable de int]
+        {base: valores de M}.
+    estimadores : iterable de str, por defecto ('mco', 'qml')
+        "mco" y/o "qml".
+
+    Devuelve
+    --------
+    list[dict]
+        Un dict por candidato, con base, M y estimador.
+
+    Restricciones
+    -------------
+    - QML sólo se genera en bases no negativas ("bspline" y "tramos").
+    - No valida los nombres de las bases ni los M: lo hace `construir_fgarch`.
+    """
     out = []
     for base, lista in Ms.items():
         for est in estimadores:
@@ -126,14 +243,56 @@ def candidatos_fgarch(Ms: dict, estimadores=("mco", "qml")) -> list[dict]:
 
 
 def perdida_qlike(Y, S2, tau, pesos_tau=None) -> np.ndarray:
-    """QLIKE funcional por día: ∫ (y² / σ² + log σ²) dτ (menor es mejor)."""
+    """QLIKE funcional por día: ∫ (y² / σ² + log σ²) dτ.
+
+    Parámetros
+    ----------
+    Y : array-like (n, G)
+        Curvas de innovación.
+    S2 : array-like (n, G)
+        Varianza condicional, alineada con Y.
+    tau : array-like (G,) o Dominio
+        Grilla de τ, o el `Dominio` que ya trae su ponderación.
+    pesos_tau : array-like (G,) o None, por defecto None
+        Ponderación no negativa de las regiones de τ; None es uniforme.
+
+    Devuelve
+    --------
+    np.ndarray (n,)
+        Pérdida de cada día; menor es mejor.
+
+    Restricciones
+    -------------
+    - S2 estrictamente positiva; no se valida (da infinito o NaN).
+    """
     w = como_dominio(tau, pesos_tau).w
     Y, S2 = np.atleast_2d(Y), np.atleast_2d(S2)
     return (Y**2 / S2 + np.log(S2)) @ w
 
 
 def _ajustar(c: dict, dom, Y, opciones):
-    """(modelo ajustado o None, n.º de avisos, mensaje de error)."""
+    """Ajusta un candidato capturando avisos y errores de estimación.
+
+    Parámetros
+    ----------
+    c : dict
+        Candidato: base, M y estimador; "lam" si es EWMA y, opcional, "kw" para `FGARCH11`.
+    dom : Dominio
+        Grilla y pesos de cuadratura.
+    Y : np.ndarray (n, G)
+        Innovaciones con que se ajusta.
+    opciones : dict
+        {base: opciones de `construir_base`}.
+
+    Devuelve
+    --------
+    tuple[ModeloVarianza o None, int, str]
+        (modelo ajustado o None, número de avisos, mensaje de error).
+
+    Restricciones
+    -------------
+    - Sólo captura ValueError y LinAlgError; otros errores se propagan.
+    """
     with warnings.catch_warnings(record=True) as avisos:
         warnings.simplefilter("always")
         try:
@@ -150,20 +309,65 @@ def _ajustar(c: dict, dom, Y, opciones):
 
 
 def _referencias(lam: float) -> list[dict]:
+    """Candidatos de referencia: varianza constante y EWMA.
+
+    Parámetros
+    ----------
+    lam : float
+        Factor de decaimiento de la referencia EWMA.
+
+    Devuelve
+    --------
+    list[dict]
+        Dos candidatos en el formato de `_ajustar`, con M NaN.
+
+    Restricciones
+    -------------
+    - `lam` en [0, 1]; no se valida.
+    """
     return [{"base": "constante", "M": np.nan, "estimador": ""},
             {"base": "ewma", "M": np.nan, "estimador": "", "lam": lam}]
 
 
 def validar_varianza(Y_ent, tau, candidatos: list[dict], frac_val: float = 0.2, pliegues: int = 3,
                      lam: float = 0.94, opciones: dict | None = None, pesos_tau=None) -> pd.DataFrame:
-    """QLIKE de validación hacia adelante de cada candidato (y de las referencias constante y
-    EWMA), dentro del entrenamiento.
+    """QLIKE de validación hacia adelante de cada candidato y de las referencias.
 
-    En cada bloque (a, b) el modelo se ajusta con Y_ent[:a] (la base FPCA también) y se filtra
-    con parámetros fijos sobre Y_ent[:b]: σ²_{t|t-1} usa sólo y hasta t - 1. qlike_val es el
-    promedio de los bloques; un candidato que no se puede ajustar o da σ² no finita queda en
-    inf. Columnas extra: frac_piso (fracción de σ² en el piso, la señal de σ² ≈ 0 en algún τ),
-    avisos (de convergencia o estacionariedad) y segundos.
+    En cada bloque (a, b) el modelo se ajusta con Y_ent[:a] (la base FPCA también) y se filtra con
+    parámetros fijos sobre Y_ent[:b]: σ²_{t|t-1} usa sólo y hasta t - 1. qlike_val es el promedio
+    de los bloques.
+
+    Parámetros
+    ----------
+    Y_ent : array-like (T, G)
+        Innovaciones de entrenamiento, en orden temporal.
+    tau : array-like (G,) o Dominio
+        Grilla de τ, o el `Dominio` que ya trae su ponderación.
+    candidatos : list[dict]
+        Los de `candidatos_fgarch`.
+    frac_val : float, por defecto 0.2
+        Fracción final del entrenamiento que se usa para validar, en (0, 1).
+    pliegues : int, por defecto 3
+        Bloques consecutivos de la validación, con ventana expansiva.
+    lam : float, por defecto 0.94
+        Factor de decaimiento de la referencia EWMA.
+    opciones : dict o None, por defecto None
+        {base: opciones de `construir_base`}.
+    pesos_tau : array-like (G,) o None, por defecto None
+        Ponderación no negativa de las regiones de τ; None es uniforme.
+
+    Devuelve
+    --------
+    pd.DataFrame
+        Una fila por candidato: base, M, estimador, qlike_val, qlike_bloques, frac_piso (fracción
+        de σ² en el piso, la señal de σ² ≈ 0 en algún τ), avisos (de convergencia o
+        estacionariedad), error y segundos.
+
+    Restricciones
+    -------------
+    - Sólo debe recibir curvas de entrenamiento: con filas de prueba habría look-ahead.
+    - Un candidato que no se puede ajustar o da σ² no finita queda con qlike_val infinito.
+    - Ajusta cada candidato una vez por bloque: puede ser lento.
     """
     dom = como_dominio(tau, pesos_tau)
     Y_ent = np.asarray(Y_ent, dtype=float)
@@ -193,11 +397,38 @@ def validar_varianza(Y_ent, tau, candidatos: list[dict], frac_val: float = 0.2, 
 
 def finalistas(tabla: pd.DataFrame, Y_ent, tau, lam: float = 0.94, opciones: dict | None = None,
                pesos_tau=None) -> tuple[dict, pd.DataFrame, str]:
-    """El mejor M (menor qlike_val) de cada (base, estimador), reajustado con todo Y_ent, más
-    las referencias. Devuelve ({etiqueta: modelo}, resumen por finalista, principal), con
-    principal el FGARCH de menor qlike_val. El resumen trae persistencia, los exponentes de
-    Lyapunov ("hs", la condición suficiente del paper, y "producto", el que decide la
-    estacionariedad), frac_piso y n.º de parámetros."""
+    """El mejor M de cada (base, estimador), reajustado con todo el entrenamiento.
+
+    Agrega las referencias. El principal es el FGARCH de menor qlike_val. El resumen trae
+    persistencia, los exponentes de Lyapunov ("hs", la condición suficiente del paper, y
+    "producto", el que decide la estacionariedad), frac_piso y número de parámetros.
+
+    Parámetros
+    ----------
+    tabla : pd.DataFrame
+        La que devuelve `validar_varianza`.
+    Y_ent : array-like (T, G)
+        Innovaciones de entrenamiento, en orden temporal.
+    tau : array-like (G,) o Dominio
+        Grilla de τ, o el `Dominio` que ya trae su ponderación.
+    lam : float, por defecto 0.94
+        Factor de decaimiento de la referencia EWMA.
+    opciones : dict o None, por defecto None
+        {base: opciones de `construir_base`}.
+    pesos_tau : array-like (G,) o None, por defecto None
+        Ponderación no negativa de las regiones de τ; None es uniforme.
+
+    Devuelve
+    --------
+    tuple[dict, pd.DataFrame, str]
+        ({etiqueta: modelo}, resumen por finalista, etiqueta del principal).
+
+    Restricciones
+    -------------
+    - RuntimeError si ningún FGARCH tiene QLIKE de validación finito.
+    - Un finalista que falla al reajustarse se omite con un aviso; debe quedar al menos un FGARCH.
+    - `lam` y `opciones` deben ser los mismos de la validación.
+    """
     dom = como_dominio(tau, pesos_tau)
     opciones = opciones or {}
     fg = tabla[~tabla["base"].isin(["constante", "ewma"]) & np.isfinite(tabla["qlike_val"])]
@@ -236,17 +467,49 @@ def finalistas(tabla: pd.DataFrame, Y_ent, tau, lam: float = 0.94, opciones: dic
 
 def evaluar_varianza(modelos: dict, Y, k0: int, pred, obs, tau, nivel: float = 0.95,
                      bandas=("puntual", "simultaneo"), w: int | None = 30, pesos_tau=None) -> dict:
-    """Varianza a un paso y bandas pred + σ·cuantil en la prueba (Y[k0:], obs = X de prueba).
+    """Varianza a un paso y bandas pred + σ·cuantil en la prueba.
 
     Cada modelo de varianza filtra toda la secuencia Y con sus parámetros de entrenamiento:
-    σ²_{t|t-1} usa y hasta t - 1. Las bandas son las de `ModeloVarianza.intervalos` (cuantiles
-    de los ε de entrenamiento) sumadas al pronóstico de media `pred`; las de "constante"
-    coinciden con las bandas propias del FAR (cuantiles de sus residuos por τ).
+    σ²_{t|t-1} usa y hasta t - 1. Las bandas son las de `ModeloVarianza.intervalos` (cuantiles de
+    los ε de entrenamiento) sumadas al pronóstico de media; las de "constante" coinciden con las
+    bandas propias del FAR (cuantiles de sus residuos por τ).
 
-    Devuelve un dict con la forma del de `pipelines.etapas.evaluar_modelos` (h = 1), para
-    reusar sus gráficos: "tabla" (métricas del Bloque B más qlike), "ventanas", "perdidas"
-    ({(modelo, 1): QLIKE por día}), "pronosticos" ({(modelo, 1, banda): (pred, li, ls)}), "obs", más "varianzas" ({modelo: σ² de prueba}) y
-    "Y" (innovaciones de prueba).
+    Parámetros
+    ----------
+    modelos : dict[str, ModeloVarianza]
+        {nombre: modelo ajustado con Y[:k0]}.
+    Y : array-like (N, G)
+        Innovaciones de entrenamiento y prueba, en orden temporal.
+    k0 : int
+        Primera innovación de prueba.
+    pred : array-like (N - k0, G)
+        Pronóstico de la media en la prueba.
+    obs : array-like (N - k0, G)
+        Curvas observadas en la prueba.
+    tau : array-like (G,) o Dominio
+        Grilla de τ, o el `Dominio` que ya trae su ponderación.
+    nivel : float, por defecto 0.95
+        Cobertura nominal de la banda, en (0, 1).
+    bandas : iterable de str, por defecto ('puntual', 'simultaneo')
+        Tipos de banda: "puntual" y/o "simultaneo".
+    w : int o None, por defecto 30
+        Largo de las ventanas móviles, en días; None no las calcula.
+    pesos_tau : array-like (G,) o None, por defecto None
+        Ponderación no negativa de las regiones de τ; None es uniforme.
+
+    Devuelve
+    --------
+    dict
+        Con la forma del de `pipelines.etapas.evaluar_modelos` (h = 1), para reusar sus gráficos:
+        "tabla" (métricas más qlike), "ventanas", "perdidas" ({(modelo, 1): QLIKE por día}),
+        "pronosticos" y "obs"; más "varianzas" ({modelo: σ² de prueba}) e "Y" (innovaciones de
+        prueba).
+
+    Restricciones
+    -------------
+    - Y[k0:], `pred` y `obs` deben tener la misma forma (ValueError); k0 >= 1.
+    - Sólo a un paso y sin exógena.
+    - "perdidas" es la QLIKE, no ||e_t||².
     """
     dom = como_dominio(tau, pesos_tau)
     Y = np.asarray(Y, dtype=float)
@@ -275,8 +538,28 @@ def evaluar_varianza(modelos: dict, Y, k0: int, pred, obs, tau, nivel: float = 0
 
 
 def pruebas_dm_qlike(ev: dict, modelo: str, rivales=None) -> pd.DataFrame:
-    """Diebold-Mariano (HLN, h = 1) sobre la QLIKE diaria de `modelo` contra cada rival.
-    dm < 0: `modelo` tiene menor QLIKE; dif_qlike = media(modelo) - media(rival)."""
+    """Diebold-Mariano (HLN, h = 1) sobre la QLIKE diaria de un modelo contra cada rival.
+
+    Parámetros
+    ----------
+    ev : dict
+        Evaluación que devuelve `evaluar_varianza`.
+    modelo : str
+        Modelo de interés.
+    rivales : iterable de str o None, por defecto None
+        Rivales; None usa todos los demás.
+
+    Devuelve
+    --------
+    pd.DataFrame
+        Una fila por rival: n, qlike, qlike_rival, dif_qlike = media(modelo) - media(rival), dm y
+        p_valor. dm < 0: `modelo` tiene menor QLIKE.
+
+    Restricciones
+    -------------
+    - KeyError si `modelo` no está en `ev`.
+    - No corrige los p-valores por comparaciones múltiples.
+    """
     P = ev["perdidas"]
     L = P[(modelo, 1)]
     filas = []
@@ -291,22 +574,91 @@ def pruebas_dm_qlike(ev: dict, modelo: str, rivales=None) -> pd.DataFrame:
 
 
 def ljung_box_estandarizados(ev: dict, tau, rezagos=(7, 14), pesos_tau=None) -> pd.DataFrame:
-    """Ljung-Box de las innovaciones de prueba estandarizadas, e = y / σ, por modelo: "norma2"
-    (∫e²) es la prueba sobre los cuadrados (heterocedasticidad que queda); "nivel" y "norma",
-    como en `ljung_box_residuos`."""
+    """Ljung-Box de las innovaciones de prueba estandarizadas, e = y / σ, por modelo.
+
+    "norma2" (∫e²) es la prueba sobre los cuadrados (heterocedasticidad que queda); "nivel" y
+    "norma", como en `ljung_box_residuos`.
+
+    Parámetros
+    ----------
+    ev : dict
+        Evaluación que devuelve `evaluar_varianza`.
+    tau : array-like (G,) o Dominio
+        Grilla de τ, o el `Dominio` que ya trae su ponderación.
+    rezagos : iterable de int, por defecto (7, 14)
+        Números de autocorrelaciones a probar.
+    pesos_tau : array-like (G,) o None, por defecto None
+        Ponderación no negativa de las regiones de τ; None es uniforme.
+
+    Devuelve
+    --------
+    pd.DataFrame
+        Una fila por (modelo, serie, rezagos): Q y p_valor.
+
+    Restricciones
+    -------------
+    - 1 <= rezagos < días de prueba (ValueError) y varianzas positivas.
+    """
     partes = [ljung_box_residuos(ev["Y"] / np.sqrt(S2), tau, rezagos, pesos_tau).assign(modelo=nom)
               for nom, S2 in ev["varianzas"].items()]
     return pd.concat(partes, ignore_index=True)
 
 
 def guardar_pronosticos_varianza(ev: dict, fechas, columnas, ruta, con_bandas=None) -> Path:
-    """CSV largo de la prueba: fecha, modelo, banda, valor ("sigma2", "pred", "li", "ls") y una
-    columna por τ, 6 cifras significativas (comprimido si `ruta` termina en .gz). σ² de todos
-    los modelos; pred una vez (modelo "media"); bandas de `con_bandas` (por defecto todos)."""
+    """Guarda varianzas, media y bandas de la prueba en un CSV largo.
+
+    Columnas: fecha, modelo, banda, valor ("sigma2", "pred", "li", "ls") y una por τ, con 6 cifras
+    significativas. σ² va de todos los modelos; pred, una vez (modelo "media").
+
+    Parámetros
+    ----------
+    ev : dict
+        Evaluación que devuelve `evaluar_varianza`.
+    fechas : array-like de fechas
+        Un día por fila de la prueba.
+    columnas : iterable de str (G,)
+        Nombre de cada punto de la grilla.
+    ruta : str o Path
+        Archivo de salida; se comprime si termina en .gz.
+    con_bandas : iterable de str o None, por defecto None
+        Modelos cuyas bandas se guardan; None, todos.
+
+    Devuelve
+    --------
+    Path
+        La ruta escrita.
+
+    Restricciones
+    -------------
+    - `fechas` debe tener el largo de la prueba y `columnas`, G nombres.
+    - Crea la carpeta y sobrescribe el archivo.
+    """
     fechas = pd.DatetimeIndex(fechas)
     partes = []
 
     def agregar(M, modelo, banda, valor):
+        """Agrega a `partes` una matriz en formato largo.
+
+        Parámetros
+        ----------
+        M : np.ndarray (n, G)
+            Valores, un día por fila.
+        modelo : str
+            Nombre del modelo.
+        banda : str
+            Tipo de banda; vacío si no aplica.
+        valor : str
+            "sigma2", "pred", "li" o "ls".
+
+        Devuelve
+        --------
+        None
+            Modifica la lista `partes` de la función que la contiene.
+
+        Restricciones
+        -------------
+        - M debe tener una fila por fecha y una columna por punto.
+        """
         df = pd.DataFrame(M, columns=list(columnas))
         df.insert(0, "valor", valor)
         df.insert(0, "banda", banda)

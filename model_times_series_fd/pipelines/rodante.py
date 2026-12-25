@@ -8,6 +8,15 @@ bandas (cuantiles de los residuos a h pasos de la misma ventana).
 
 Se evalúan los días inicio..T-1, con inicio = ventana + max(h) - 1: todos los h sobre los mismos
 días, y ninguna ventana contiene su día objetivo ni uno posterior.
+
+Funciones
+---------
+- `inicio_rodante(ventana, horizontes)`: calcula el primer día que todos los h alcanzan con una
+  ventana completa.
+- `pronostico_rodante(constructores, X, unidades, ...)`: pronostica con ventana fija, reajustando
+  los modelos en cada origen.
+- `constructores_gemelas(gemelas, dominio)`: arma los constructores de las gemelas con sus rezagos
+  ya elegidos.
 """
 
 from __future__ import annotations
@@ -21,12 +30,46 @@ __all__ = ["inicio_rodante", "pronostico_rodante", "constructores_gemelas"]
 
 
 def inicio_rodante(ventana: int, horizontes) -> int:
-    """Primer día evaluado: el primero que todos los h alcanzan con una ventana completa."""
+    """Primer día evaluado: el primero que todos los h alcanzan con una ventana completa.
+
+    Parámetros
+    ----------
+    ventana : int
+        Curvas de cada ajuste.
+    horizontes : iterable de int
+        Horizontes a evaluar.
+
+    Devuelve
+    --------
+    int
+        ventana + max(h) - 1, como índice de fila.
+
+    Restricciones
+    -------------
+    - Al menos un horizonte; no comprueba que haya tantos días.
+    """
     return int(ventana) + max(horizontes) - 1
 
 
 def _media_semanal(W, dias) -> np.ndarray:
-    """(7, G): curva media de cada día de la semana en la ventana W."""
+    """Curva media de cada día de la semana en la ventana W.
+
+    Parámetros
+    ----------
+    W : np.ndarray (ventana, G)
+        Curvas de la ventana.
+    dias : np.ndarray de int (ventana,)
+        Día de la semana de cada curva, 0 = lunes.
+
+    Devuelve
+    --------
+    np.ndarray (7, G)
+        Una fila por día de la semana.
+
+    Restricciones
+    -------------
+    - La ventana debe tener los siete días de la semana (ValueError).
+    """
     if np.unique(dias).size < 7:
         raise ValueError("La ventana no tiene los siete días de la semana.")
     return np.stack([W[dias == d].mean(axis=0) for d in range(7)])
@@ -35,13 +78,45 @@ def _media_semanal(W, dias) -> np.ndarray:
 def pronostico_rodante(constructores: dict, X, unidades, ventana: int = 365, horizontes=(1,),
                        nivel: float = 0.95, bandas=("puntual", "simultaneo"),
                        desestacionalizar: bool = False) -> dict:
-    """{"pronosticos": {(modelo, h, banda): (pred, li, ls)}, "i_ini": inicio, "ventana"}.
+    """Pronóstico rodante con ventana fija: cada origen reajusta los modelos.
 
-    `constructores`: {nombre: función sin argumentos que devuelve el modelo sin ajustar, con
-    sus hiperparámetros fijos}. Las filas de pred, li y ls son los días inicio..T-1 (las de
-    `pipelines.etapas.evaluar_pronosticos`). Con `desestacionalizar`, en cada ventana se resta
-    la media por día de la semana de esa ventana, se pronostica el resto y se le suma la media
-    del día objetivo.
+    Los hiperparámetros están fijos; en cada ventana se reestiman la media, el operador, la media
+    semanal y las bandas. Con `desestacionalizar`, en cada ventana se resta la media por día de la
+    semana de esa ventana, se pronostica el resto y se le suma la media del día objetivo.
+
+    Parámetros
+    ----------
+    constructores : dict[str, callable]
+        {nombre: función sin argumentos que devuelve el modelo sin ajustar, con sus hiperparámetros
+        fijos}.
+    X : array-like (T, G)
+        Curvas en orden temporal, una por fila.
+    unidades : array-like de fechas (T,)
+        Fecha de cada fila de X.
+    ventana : int, por defecto 365
+        Curvas de cada ajuste.
+    horizontes : iterable de int, por defecto (1,)
+        Horizontes a evaluar.
+    nivel : float, por defecto 0.95
+        Cobertura nominal de la banda, en (0, 1).
+    bandas : iterable de str, por defecto ('puntual', 'simultaneo')
+        Tipos de banda: "puntual" y/o "simultaneo".
+    desestacionalizar : bool, por defecto False
+        True resta la media semanal de cada ventana.
+
+    Devuelve
+    --------
+    dict
+        "pronosticos" {(modelo, h, banda): (pred, li, ls)}, "i_ini" (primer día evaluado) y
+        "ventana". Las filas son los días i_ini..T-1, las de
+        `pipelines.etapas.evaluar_pronosticos`.
+
+    Restricciones
+    -------------
+    - `unidades` y X del mismo largo, ventana >= 2 y días suficientes para evaluar (ValueError).
+    - Días contiguos y sin NaN: los rezagos se cuentan en filas.
+    - Los hiperparámetros deben venir de datos anteriores a la evaluación.
+    - Ajusta cada modelo una vez por día evaluado: puede ser lento.
     """
     X = np.asarray(X, dtype=float)
     T, G = X.shape
@@ -80,8 +155,24 @@ def pronostico_rodante(constructores: dict, X, unidades, ventana: int = 365, hor
 
 
 def constructores_gemelas(gemelas: dict, dominio) -> dict:
-    """{nombre: constructor} con los rezagos de las gemelas ya elegidas (las que devuelve
-    `seleccionar_gemelas`): la referencia de cada una, fija para la evaluación rodante."""
+    """Constructores de las gemelas con sus rezagos ya elegidos, para la evaluación rodante.
+
+    Parámetros
+    ----------
+    gemelas : dict[str, ModeloFAR]
+        Las que devuelve `seleccionar_gemelas`.
+    dominio : Dominio
+        Grilla y pesos de cuadratura.
+
+    Devuelve
+    --------
+    dict[str, callable]
+        {nombre: función sin argumentos que devuelve la gemela sin ajustar}.
+
+    Restricciones
+    -------------
+    - TypeError si algún modelo no es una gemela conocida.
+    """
     out = {}
     for nombre, g in gemelas.items():
         if isinstance(g, Media):

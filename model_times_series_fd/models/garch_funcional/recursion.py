@@ -10,6 +10,17 @@ con u_t = <y_t^2, phi> y v_t = <sigma_t^2, phi>. Dos criterios:
 
 Funciones puras sobre arreglos: no saben de curvas ni de bases.
 theta = [d, vec(A), vec(B), vec(C)?] (C solo si hay exogena).
+
+Funciones
+---------
+- `desempacar(theta, M, exogena)`: separa el vector de parámetros en d, A, B y C.
+- `empacar(d, A, B, ...)`: apila d, A, B y C en un solo vector; es la inversa de `desempacar`.
+- `filtrar(d, A, B, C, gram, U, Zx, u0, z0)`: recorre la recursión de la varianza condicional, a un
+  paso.
+- `qml_y_gradiente(theta, gram, U, Zx, u0, z0, exogena)`: calcula el criterio de
+  cuasi-verosimilitud y su gradiente.
+- `mco_y_gradiente(theta, L, gram, U, Uo, Zx, u0, z0, exogena, ...)`: calcula el criterio de
+  mínimos cuadrados del paper y su gradiente.
 """
 
 from __future__ import annotations
@@ -20,6 +31,27 @@ __all__ = ["desempacar", "empacar", "filtrar", "qml_y_gradiente", "mco_y_gradien
 
 
 def desempacar(theta, M: int, exogena: bool):
+    """Separa el vector de parámetros en d, A, B y C.
+
+    Parámetros
+    ----------
+    theta : np.ndarray
+        Parámetros apilados [d, vec(A), vec(B), vec(C)?].
+    M : int
+        Número de funciones de la base.
+    exogena : bool
+        True si theta incluye la matriz C.
+
+    Devuelve
+    --------
+    tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]
+        (d (M,), A, B, C (M, M)); C es cero si no hay exógena.
+
+    Restricciones
+    -------------
+    - El largo de theta debe ser M + 2M², o M + 3M² con exógena.
+    - d, A y B (y C con exógena) son vistas de theta: modificarlas la modifica.
+    """
     k = M * M
     d, A, B = theta[:M], theta[M:M + k].reshape(M, M), theta[M + k:M + 2 * k].reshape(M, M)
     C = theta[M + 2 * k:].reshape(M, M) if exogena else np.zeros((M, M))
@@ -27,6 +59,28 @@ def desempacar(theta, M: int, exogena: bool):
 
 
 def empacar(d, A, B, C=None) -> np.ndarray:
+    """Apila d, A, B y C en un solo vector; es la inversa de `desempacar`.
+
+    Parámetros
+    ----------
+    d : np.ndarray (M,)
+        Intercepto.
+    A : np.ndarray (M, M)
+        Coeficientes de y².
+    B : np.ndarray (M, M)
+        Coeficientes de la varianza rezagada.
+    C : np.ndarray (M, M) o None, por defecto None
+        Coeficientes de la exógena; None si no hay.
+
+    Devuelve
+    --------
+    np.ndarray
+        theta = [d, vec(A), vec(B), vec(C)?].
+
+    Restricciones
+    -------------
+    - No valida que las dimensiones sean consistentes.
+    """
     partes = [d, np.ravel(A), np.ravel(B)]
     if C is not None:
         partes.append(np.ravel(C))
@@ -34,7 +88,41 @@ def empacar(d, A, B, C=None) -> np.ndarray:
 
 
 def filtrar(d, A, B, C, gram, U, Zx, u0, z0):
-    """(S, V): fila t = s_{t|t-1} y v_{t|t-1}; el arranque usa u0 como u_{-1} y v_{-1}."""
+    """Recursión de la varianza condicional en coordenadas, a un paso.
+
+    El arranque usa u0 como u_{-1} y v_{-1}.
+
+    Parámetros
+    ----------
+    d : np.ndarray (M,)
+        Intercepto.
+    A : np.ndarray (M, M)
+        Coeficientes de y².
+    B : np.ndarray (M, M)
+        Coeficientes de la varianza rezagada.
+    C : np.ndarray (M, M)
+        Coeficientes de la exógena (ceros si no hay).
+    gram : np.ndarray (M, M)
+        Gram de la base, simétrica y definida positiva.
+    U : np.ndarray (n, M)
+        Proyecciones u_t = <y_t², φ>, una fila por día.
+    Zx : np.ndarray (n, M)
+        Proyecciones de la exógena; ceros si no hay.
+    u0 : np.ndarray (M,)
+        Valor de arranque de u y v.
+    z0 : np.ndarray (M,)
+        Valor de arranque de la exógena.
+
+    Devuelve
+    --------
+    tuple[np.ndarray, np.ndarray]
+        (S, V), ambos (n, M): fila t = s_{t|t-1} y v_{t|t-1}.
+
+    Restricciones
+    -------------
+    - La fila t usa sólo U y Zx hasta t - 1.
+    - Si el modelo no es estable la recursión diverge; no se controla.
+    """
     T, M = U.shape
     S, V = np.empty((T, M)), np.empty((T, M))
     u_prev, v_prev, z_prev = u0, u0, z0
@@ -46,10 +134,26 @@ def filtrar(d, A, B, C, gram, U, Zx, u0, z0):
 
 
 def _filtro_lineal(c, Phi):
-    """s_t = c_t + Phi s_{t-1} (s_{-1} = 0) para las filas de c, por doblado.
+    """Resuelve s_t = c_t + Phi s_{t-1} (s_{-1} = 0) para las filas de c, por doblado.
 
-    Despues del paso con desfase k, s_t suma las 2k potencias mas recientes de Phi, asi que
-    bastan log2(n) productos matriciales vectorizados en vez de un bucle de n pasos.
+    Después del paso con desfase k, s_t suma las 2k potencias más recientes de Phi, así que bastan
+    log2(n) productos matriciales vectorizados en vez de un bucle de n pasos.
+
+    Parámetros
+    ----------
+    c : np.ndarray (n, M)
+        Término independiente, una fila por paso.
+    Phi : np.ndarray (M, M)
+        Matriz de transición.
+
+    Devuelve
+    --------
+    np.ndarray (n, M)
+        Los estados s_t; `c` no se modifica.
+
+    Restricciones
+    -------------
+    - Con radio espectral de Phi > 1 las potencias pueden desbordar; quien llama lo revisa.
     """
     s = c.copy()
     P, k, n = Phi, 1, len(c)
@@ -62,7 +166,35 @@ def _filtro_lineal(c, Phi):
 
 
 def qml_y_gradiente(theta, gram, U, Zx, u0, z0, exogena: bool):
-    """(QML, dQML/dtheta), con el gradiente por recursion hacia atras."""
+    """Criterio de cuasi-verosimilitud y su gradiente, por recursión hacia atrás.
+
+    Parámetros
+    ----------
+    theta : np.ndarray
+        Parámetros apilados [d, vec(A), vec(B), vec(C)?].
+    gram : np.ndarray (M, M)
+        Gram de la base, simétrica y definida positiva.
+    U : np.ndarray (n, M)
+        Proyecciones u_t = <y_t², φ>, una fila por día.
+    Zx : np.ndarray (n, M)
+        Proyecciones de la exógena; ceros si no hay.
+    u0 : np.ndarray (M,)
+        Valor de arranque de u y v.
+    z0 : np.ndarray (M,)
+        Valor de arranque de la exógena.
+    exogena : bool
+        True si theta incluye la matriz C.
+
+    Devuelve
+    --------
+    tuple[float, np.ndarray]
+        (QML, dQML/dtheta); (inf, ceros) si alguna v_{tj} no es positiva.
+
+    Restricciones
+    -------------
+    - Requiere una base no negativa, para que las proyecciones de la varianza sean positivas.
+    - Trabaja sobre arreglos ya proyectados: no valida formas ni valores.
+    """
     M = U.shape[1]
     d, A, B, C = desempacar(theta, M, exogena)
     S, V = filtrar(d, A, B, C, gram, U, Zx, u0, z0)
@@ -85,17 +217,52 @@ def qml_y_gradiente(theta, gram, U, Zx, u0, z0, exogena: bool):
 
 
 def mco_y_gradiente(theta, L, gram, U, Uo, Zx, u0, z0, exogena: bool, inicio: str = "intercepto"):
-    """(Q, dQ/dtheta) del criterio de minimos cuadrados de Aue-Horvath-Pellatt (2017).
+    """Criterio de mínimos cuadrados de Aue-Horváth-Pellatt (2017) y su gradiente.
 
-    Q = (1/N) sum_t ||Uo_t - L' s_t||^2 con gram = L L', Uo = U L^{-T} (proyecciones
-    en la base ortonormalizada) y L' s_t = <sigma_t^2, phi> en esas mismas coordenadas.
+    Q = (1/N) Σ_t ||Uo_t - L' s_t||², con gram = L L', Uo = U L^{-T} (proyecciones en la base
+    ortonormalizada) y L' s_t = <sigma_t², φ> en esas mismas coordenadas.
 
-    El paper trunca la suma (3.4) a lo observado y suma desde t = 2; `inicio` fija como se
-    trata el pasado no observado (solo cambia el arranque s_1):
-      "cero"        s_1 = 0: se trunca tambien la suma del intercepto (formula impresa).
+    El paper trunca la suma (3.4) a lo observado y suma desde t = 2; `inicio` fija cómo se trata el
+    pasado no observado (sólo cambia el arranque s_1):
+
+      "cero"        s_1 = 0: se trunca también la suma del intercepto (fórmula impresa).
       "intercepto"  s_1 = (I - B Gram)^{-1} (d + C z0): la suma del intercepto es infinita
-                    (no necesita datos) y solo se trunca la de y^2. Reproduce la Tabla 4.1.
+                    (no necesita datos) y sólo se trunca la de y². Reproduce la Tabla 4.1.
       "media"       la fila 0 parte de u0 (como el filtro) y suma desde t = 1.
+
+    Parámetros
+    ----------
+    theta : np.ndarray
+        Parámetros apilados [d, vec(A), vec(B), vec(C)?].
+    L : np.ndarray (M, M)
+        Factor de Cholesky inferior de `gram`.
+    gram : np.ndarray (M, M)
+        Gram de la base, simétrica y definida positiva.
+    U : np.ndarray (n, M)
+        Proyecciones u_t = <y_t², φ>, una fila por día.
+    Uo : np.ndarray (n, M)
+        Proyecciones en la base ortonormalizada, U L^{-T}.
+    Zx : np.ndarray (n, M)
+        Proyecciones de la exógena; ceros si no hay.
+    u0 : np.ndarray (M,)
+        Valor de arranque de u y v.
+    z0 : np.ndarray (M,)
+        Valor de arranque de la exógena.
+    exogena : bool
+        True si theta incluye la matriz C.
+    inicio : {"intercepto", "cero", "media"}, por defecto 'intercepto'
+        Tratamiento del pasado no observado.
+
+    Devuelve
+    --------
+    tuple[float, np.ndarray]
+        (Q, dQ/dtheta); (inf, ceros) si la recursión no es finita o, con "intercepto", si el radio
+        espectral de B Gram es >= 1.
+
+    Restricciones
+    -------------
+    - Un `inicio` desconocido se trata como "media"; lo valida `FGARCH11`.
+    - Trabaja sobre arreglos ya proyectados: no valida formas ni valores.
     """
     n, M = U.shape
     d, A, B, C = desempacar(theta, M, exogena)

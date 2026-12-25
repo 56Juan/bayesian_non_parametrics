@@ -1,4 +1,12 @@
-"""Imputación de faltantes en una serie cruda fecha × columnas con grilla regular."""
+"""Imputación de faltantes en una serie cruda fecha × columnas con grilla regular.
+
+Funciones
+---------
+- `fraccion_faltante(df)`: calcula la fracción de NA de cada día y columna.
+- `imputar_pchip(df, ...)`: rellena los NA interpolando con PCHIP, en días con pocos faltantes.
+- `imputar_vecinos(df, ...)`: rellena los días con demasiados NA a partir de los días vecinos
+  completos.
+"""
 
 from __future__ import annotations
 
@@ -12,16 +20,59 @@ __all__ = ["fraccion_faltante", "imputar_pchip", "imputar_vecinos"]
 
 
 def fraccion_faltante(df: pd.DataFrame) -> pd.DataFrame:
-    """Fracción de NA de cada día y columna (sobre G, los puntos de un día completo)."""
+    """Fracción de NA de cada día y columna.
+
+    Decide qué método de imputación recibe cada día.
+
+    Parámetros
+    ----------
+    df : pd.DataFrame
+        Serie cruda fecha × columnas, con `DatetimeIndex`; sólo se usan las columnas numéricas.
+
+    Devuelve
+    --------
+    pd.DataFrame
+        Día × columna, con la fracción de NA sobre G, los puntos de un día completo.
+
+    Restricciones
+    -------------
+    - Requiere un `DatetimeIndex`, porque agrupa por día con `resample`.
+    - El calendario debe estar completo: las filas ausentes no cuentan como NA.
+    """
     D = df.select_dtypes("number")
     return D.isna().resample("D").sum() / _esperadas(df)
 
 
 def imputar_pchip(df: pd.DataFrame, umbral: float = 0.75, log: bool = False,
                   columnas=None) -> pd.DataFrame:
-    """PCHIP (cúbica monótona por tramos) sobre la serie continua, en los tramos de NA cuyos días
-    tienen todos fracción de NA ≤ `umbral`; usa los datos del día vecino en los bordes. Con
-    `log`, interpola log(x). El resto de los NA queda NA."""
+    """Imputa con PCHIP (cúbica monótona por tramos) sobre la serie continua.
+
+    Rellena los tramos de NA cuyos días tienen todos fracción de NA ≤ `umbral`; usa los datos del
+    día vecino en los bordes. El resto de los NA queda NA (ver `imputar_vecinos`).
+
+    Parámetros
+    ----------
+    df : pd.DataFrame
+        Serie en una grilla regular, con `DatetimeIndex` y NaN donde falta el dato.
+    umbral : float, por defecto 0.75
+        Fracción máxima de NA por día, en [0, 1].
+    log : bool, por defecto False
+        True interpola log(x) y vuelve a la escala original.
+    columnas : iterable de str o None, por defecto None
+        Columnas a tratar; None toma todas las numéricas.
+
+    Devuelve
+    --------
+    pd.DataFrame
+        Copia de `df` con los tramos aptos rellenados; los valores observados no cambian.
+
+    Restricciones
+    -------------
+    - Con `log` los datos deben ser > 0; no se valida.
+    - Una columna sin ninguna observación da IndexError.
+    - No extrapola: los NA antes del primer dato o después del último quedan NA.
+    - Usa valores posteriores al hueco: es un tratamiento de datos, no un pronóstico.
+    """
     D = df.copy()
     cols = list(columnas) if columnas is not None else list(D.select_dtypes("number").columns)
     frac = fraccion_faltante(D[cols])
@@ -46,7 +97,25 @@ def imputar_pchip(df: pd.DataFrame, umbral: float = 0.75, log: bool = False,
 
 
 def _por_dia(serie: pd.Series, G: int) -> np.ndarray:
-    """Matriz días × G de una columna con grilla regular de días completos."""
+    """Matriz días × G de una columna con grilla regular de días completos.
+
+    Parámetros
+    ----------
+    serie : pd.Series
+        Columna en orden temporal.
+    G : int
+        Puntos por día.
+
+    Devuelve
+    --------
+    np.ndarray (días, G)
+        Los valores de la serie, un día por fila.
+
+    Restricciones
+    -------------
+    - ValueError si el largo no es múltiplo de G.
+    - Supone que la serie parte en la primera hora de un día; no se valida.
+    """
     if len(serie) % G:
         raise ValueError("La grilla no tiene días completos de G puntos.")
     return serie.to_numpy(dtype=float).reshape(-1, G)
@@ -54,9 +123,38 @@ def _por_dia(serie: pd.Series, G: int) -> np.ndarray:
 
 def imputar_vecinos(df: pd.DataFrame, umbral: float = 0.75, paso: int = 1, log: bool = False,
                     columnas=None) -> pd.DataFrame:
-    """Días con fracción de NA > `umbral`: media del día completo más cercano antes y después
-    (saltando de a `paso` días) más una constante que la hace calzar con las horas observadas
-    del día (cero si está vacío). Sólo rellena NA; con `log`, trabaja sobre log(x)."""
+    """Imputa los días con demasiados NA a partir de los días vecinos completos.
+
+    Para los días con fracción de NA > `umbral`: media del día completo más cercano antes y después
+    (saltando de a `paso` días) más una constante que la hace calzar con las horas observadas del
+    día (cero si está vacío). Sólo rellena NA.
+
+    Parámetros
+    ----------
+    df : pd.DataFrame
+        Serie en una grilla regular de días completos, con NaN donde falta el dato.
+    umbral : float, por defecto 0.75
+        Fracción de NA sobre la cual se usa este método, en [0, 1].
+    paso : int, por defecto 1
+        Días entre vecinos candidatos: 1, el contiguo; 7, el mismo día de la semana.
+    log : bool, por defecto False
+        True trabaja sobre log(x) y vuelve a la escala original.
+    columnas : iterable de str o None, por defecto None
+        Columnas a tratar; None toma todas las numéricas.
+
+    Devuelve
+    --------
+    pd.DataFrame
+        Copia de `df` con esos días rellenados; los demás NA quedan NA.
+
+    Restricciones
+    -------------
+    - Todos los días deben tener G puntos (ValueError): aplicar antes `a_reloj_local` si hay cambio
+      de hora.
+    - `paso` >= 1; no se valida, y con 0 la búsqueda no termina.
+    - Con `log` los datos deben ser > 0; no se valida.
+    - Si sólo hay vecino completo de un lado, usa ése; si no hay ninguno, el día queda sin imputar.
+    """
     D = df.copy()
     cols = list(columnas) if columnas is not None else list(D.select_dtypes("number").columns)
     G = _esperadas(D)

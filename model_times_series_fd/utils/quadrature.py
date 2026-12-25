@@ -1,4 +1,16 @@
-"""Cuadratura trapezoidal sobre la grilla del dominio funcional."""
+"""Cuadratura trapezoidal sobre la grilla del dominio funcional.
+
+Funciones
+---------
+- `pesos_trapezoidales(tau)`: calcula los pesos de la regla del trapecio, sin normalizar.
+- `pesos_normalizados(tau, ...)`: calcula los pesos del dominio con masa uno, con ponderación
+  opcional de τ.
+- `como_dominio(tau, ...)`: lleva una grilla, o un `Dominio`, a un `Dominio`.
+
+Clases
+------
+- `Dominio`: grilla y ponderación juntas: se pasa el mismo objeto a modelos y métricas.
+"""
 
 from __future__ import annotations
 
@@ -10,6 +22,25 @@ __all__ = ["pesos_trapezoidales", "pesos_normalizados", "Dominio", "como_dominio
 
 
 def pesos_trapezoidales(tau) -> np.ndarray:
+    """Pesos de la regla del trapecio sobre una grilla, sin normalizar.
+
+    Es la pieza base de `pesos_normalizados`: su suma es el largo del dominio, tau_G - tau_1.
+
+    Parámetros
+    ----------
+    tau : array-like (G,)
+        Puntos de la grilla, en orden creciente; puede ser irregular.
+
+    Devuelve
+    --------
+    np.ndarray (G,)
+        Peso de cada punto; los dos extremos llevan la mitad de su intervalo.
+
+    Restricciones
+    -------------
+    - `tau` debe ser 1D con al menos 2 puntos (ValueError).
+    - No se comprueba que `tau` sea creciente ni finita: una grilla desordenada da pesos negativos.
+    """
     tau = np.asarray(tau, dtype=float)
     if tau.ndim != 1 or tau.size < 2:
         raise ValueError(f"tau debe ser 1D con al menos 2 puntos; recibido {tau.shape}.")
@@ -21,10 +52,29 @@ def pesos_trapezoidales(tau) -> np.ndarray:
 
 
 def pesos_normalizados(tau, pesos_tau=None) -> np.ndarray:
-    """Pesos del dominio con masa uno; `pesos_tau` pondera regiones de tau.
+    """Pesos del dominio con masa uno; `pesos_tau` pondera regiones de τ.
 
-    `tau` puede ser un `Dominio`, que ya trae su ponderacion (entonces `pesos_tau`
-    no se acepta: la ponderacion vive en un solo lugar).
+    Única definición de cuadratura del paquete: toda integral sobre τ usa estos pesos. `tau` puede
+    ser un `Dominio`, que ya trae su ponderación (entonces `pesos_tau` no se acepta: la ponderación
+    vive en un solo lugar).
+
+    Parámetros
+    ----------
+    tau : array-like (G,) o Dominio
+        Grilla de τ, o el `Dominio` que ya trae su ponderación.
+    pesos_tau : array-like (G,) o None, por defecto None
+        Ponderación no negativa de las regiones de τ; None es uniforme.
+
+    Devuelve
+    --------
+    np.ndarray (G,)
+        Pesos no negativos que suman 1; con un `Dominio`, una copia de `tau.w`.
+
+    Restricciones
+    -------------
+    - `pesos_tau` debe tener un valor no negativo por punto de `tau` (ValueError).
+    - La masa total debe ser finita y positiva (ValueError): no sirven grillas con NaN ni
+      ponderaciones nulas.
     """
     if isinstance(tau, Dominio):
         if pesos_tau is not None:
@@ -44,13 +94,47 @@ def pesos_normalizados(tau, pesos_tau=None) -> np.ndarray:
 
 @dataclass(frozen=True, eq=False)
 class Dominio:
-    """Grilla y ponderacion juntas: se pasa el mismo objeto a modelos y metricas."""
+    """Grilla y ponderación juntas: se pasa el mismo objeto a modelos y métricas.
+
+    Evita que un modelo y su evaluación usen pesos distintos. Es inmutable y se compara por
+    identidad.
+
+    Parámetros
+    ----------
+    tau : array-like (G,)
+        Puntos de la grilla, en orden creciente.
+    pesos_tau : array-like (G,) o None, por defecto None
+        Ponderación no negativa de las regiones de τ; None es uniforme.
+
+    Atributos
+    ---------
+    w : np.ndarray (G,)
+        Pesos de cuadratura normalizados, calculados al construir.
+
+    Restricciones
+    -------------
+    - Las de `pesos_normalizados`: grilla 1D con al menos 2 puntos y ponderación no negativa del
+      mismo largo.
+    """
 
     tau: np.ndarray
     pesos_tau: np.ndarray | None = None
     w: np.ndarray = field(init=False, repr=False)
 
     def __post_init__(self):
+        """Convierte los campos a arreglos de floats y calcula `w`.
+
+        Usa `object.__setattr__` porque la dataclass es inmutable.
+
+        Devuelve
+        --------
+        None
+            Deja fijados `tau`, `pesos_tau` y `w`.
+
+        Restricciones
+        -------------
+        - ValueError si la grilla o la ponderación no son válidas (ver `pesos_normalizados`).
+        """
         tau = np.asarray(self.tau, dtype=float)
         pt = None if self.pesos_tau is None else np.asarray(self.pesos_tau, dtype=float).ravel()
         object.__setattr__(self, "tau", tau)
@@ -59,7 +143,26 @@ class Dominio:
 
 
 def como_dominio(tau, pesos_tau=None) -> Dominio:
-    """`tau` (grilla o Dominio) + `pesos_tau` opcional -> Dominio."""
+    """Lleva una grilla, o un `Dominio`, a un `Dominio`.
+
+    Permite que modelos y métricas acepten las dos formas con el mismo argumento.
+
+    Parámetros
+    ----------
+    tau : array-like (G,) o Dominio
+        Grilla de τ, o el `Dominio` que ya trae su ponderación.
+    pesos_tau : array-like (G,) o None, por defecto None
+        Ponderación no negativa de las regiones de τ; None es uniforme.
+
+    Devuelve
+    --------
+    Dominio
+        El mismo objeto si `tau` ya lo era; si no, uno nuevo.
+
+    Restricciones
+    -------------
+    - `pesos_tau` no se acepta junto con un `Dominio` (ValueError).
+    """
     if isinstance(tau, Dominio):
         if pesos_tau is not None:
             raise ValueError("El Dominio ya incluye pesos_tau; no pasarlo por separado.")

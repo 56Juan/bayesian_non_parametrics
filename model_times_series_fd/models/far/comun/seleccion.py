@@ -3,6 +3,13 @@
 `Seleccion` es lo mismo en los tres métodos: el criterio, el elegido, el RMSE_F de validación
 hacia adelante de cada candidato y la validación usada. Con criterio "fijo" o "varianza" hay un
 solo candidato, la regla misma, evaluada con la misma validación que "prediccion".
+
+Clases
+------
+- `Seleccion`: elección del truncamiento de un FAR, hecha sólo con entrenamiento.
+    - `tabla()`: devuelve los errores de validación en forma de tabla.
+    - `de_validacion(criterio, elegido, errores, candidatos, validacion, ...)`: arma la `Seleccion`
+      desde la salida de `validar_por_prediccion`.
 """
 
 from __future__ import annotations
@@ -19,16 +26,32 @@ CRITERIOS = ("fijo", "varianza", "prediccion")
 
 @dataclass
 class Seleccion:
-    """Elección del truncamiento, sólo con entrenamiento.
+    """Elección del truncamiento de un FAR, hecha sólo con entrenamiento.
 
-    criterio    "fijo", "varianza" o "prediccion".
-    d           el truncamiento elegido (d en Bosq; k en KO y CCA).
-    errores     {candidato: RMSE_F de validación}; un candidato es d o, en KO y CCA, (k, alpha)
-                o (k, suavidad). Con "fijo" o "varianza", una sola entrada.
-    rmse_val    el del elegido.
-    candidatos  los probados, en orden (los no ajustables no figuran en `errores`).
-    validacion  dict(frac_val, pliegues, h_val).
-    parametros  nombre de cada coordenada del candidato: ("d",), ("k", "alpha"), ("k", "suavidad").
+    Es la misma estructura en los tres métodos. Con criterio "fijo" o "varianza" hay un solo
+    candidato: la regla misma.
+
+    Parámetros
+    ----------
+    criterio : {"fijo", "varianza", "prediccion"}
+        Cómo se eligió.
+    d : int
+        Truncamiento elegido (d en Bosq; k en KO y CCA).
+    errores : dict
+        {candidato: RMSE_F de validación}; un candidato es d o, en KO y CCA, (k, alpha) o (k,
+        suavidad).
+    rmse_val : float
+        RMSE_F de validación del elegido; NaN si no se pudo evaluar.
+    candidatos : list
+        Los probados, en orden (los no ajustables no figuran en `errores`).
+    validacion : dict
+        frac_val, pliegues y h_val.
+    parametros : tuple[str, ...], por defecto ('d',)
+        Nombre de cada coordenada del candidato: ("d",), ("k", "alpha") o ("k", "suavidad").
+
+    Restricciones
+    -------------
+    - `criterio` debe ser uno de `CRITERIOS` (ValueError); el resto no se valida.
     """
 
     criterio: str
@@ -40,11 +63,32 @@ class Seleccion:
     parametros: tuple = ("d",)
 
     def __post_init__(self):
+        """Valida el criterio.
+
+        Devuelve
+        --------
+        None
+            Sólo valida.
+
+        Restricciones
+        -------------
+        - ValueError si `criterio` no está en `CRITERIOS`.
+        """
         if self.criterio not in CRITERIOS:
             raise ValueError(f"criterio debe ser uno de {CRITERIOS}; recibido {self.criterio!r}.")
 
     def tabla(self) -> pd.DataFrame:
-        """Una fila por candidato evaluado: sus parámetros y rmse_val."""
+        """Errores de validación en forma de tabla.
+
+        Devuelve
+        --------
+        pd.DataFrame
+            Una fila por candidato evaluado: sus parámetros y rmse_val.
+
+        Restricciones
+        -------------
+        - Cada candidato debe tener tantas coordenadas como `parametros`.
+        """
         filas = [{**dict(zip(self.parametros, c if isinstance(c, tuple) else (c,))),
                   "rmse_val": float(e)} for c, e in self.errores.items()]
         return pd.DataFrame(filas, columns=[*self.parametros, "rmse_val"])
@@ -52,7 +96,32 @@ class Seleccion:
     @staticmethod
     def de_validacion(criterio: str, elegido, errores: dict, candidatos, validacion: dict,
                       parametros=("d",)) -> "Seleccion":
-        """Arma la `Seleccion` desde la salida de `validar_por_prediccion`."""
+        """Arma la `Seleccion` desde la salida de `validar_por_prediccion`.
+
+        Parámetros
+        ----------
+        criterio : {"fijo", "varianza", "prediccion"}
+            Cómo se eligió.
+        elegido : int o tuple
+            Candidato ganador; si es una tupla, su primera coordenada es el truncamiento.
+        errores : dict
+            {candidato: RMSE_F}.
+        candidatos : iterable
+            Los probados, en orden.
+        validacion : dict
+            frac_val, pliegues y h_val.
+        parametros : iterable de str, por defecto ('d',)
+            Nombre de cada coordenada del candidato.
+
+        Devuelve
+        --------
+        Seleccion
+            Con `rmse_val` NaN si el elegido no está en `errores`.
+
+        Restricciones
+        -------------
+        - ValueError si `criterio` no es válido.
+        """
         d = elegido[0] if isinstance(elegido, tuple) else elegido
         rmse = float(errores.get(elegido, np.nan))
         return Seleccion(criterio, int(d), dict(errores), rmse, list(candidatos), dict(validacion),

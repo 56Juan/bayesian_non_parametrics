@@ -1,4 +1,10 @@
-"""Base de B-splines con nudos interiores equiespaciados (no ortonormal: Gram banda)."""
+"""Base de B-splines con nudos interiores equiespaciados (no ortonormal: Gram banda).
+
+Clases
+------
+- `BaseBSpline`: base de B-splines con nudos interiores equiespaciados; hereda los métodos de
+  `Suavizador`.
+"""
 
 from __future__ import annotations
 
@@ -11,9 +17,49 @@ __all__ = ["BaseBSpline"]
 
 
 class BaseBSpline(Suavizador):
+    """Base de B-splines con nudos interiores equiespaciados.
+
+    Soporte local, pero no ortonormal: la Gram es banda y los coeficientes vecinos están
+    correlacionados. El ajuste es el de `Suavizador`.
+
+    Parámetros
+    ----------
+    tau : array-like (G,) o Dominio
+        Grilla de τ, o el `Dominio` que ya trae su ponderación.
+    K : int
+        Número de funciones.
+    grado : int, por defecto 3
+        Grado de los polinomios (3, cúbicos).
+    pesos_tau : array-like (G,) o None, por defecto None
+        Ponderación no negativa de las regiones de τ; None es uniforme.
+
+    Atributos
+    ---------
+    grado : int
+        Grado de los polinomios.
+    nudos : np.ndarray (K + grado + 1,)
+        Nudos, con los extremos repetidos grado + 1 veces.
+
+    Restricciones
+    -------------
+    - grado + 1 <= K <= G (ValueError).
+    - Con K cercano a G y una grilla irregular puede haber funciones sin puntos propios y la Gram
+      ser singular.
+    """
+
     nombre = "bspline"
 
     def __init__(self, tau, K: int, grado: int = 3, pesos_tau=None):
+        """Arma los nudos, evalúa los B-splines en la grilla y prepara el ajuste.
+
+        Parámetros
+        ----------
+        Los de la clase (ver `BaseBSpline`).
+
+        Restricciones
+        -------------
+        - ValueError si K < grado + 1 o K > G.
+        """
         t = np.asarray(getattr(tau, "tau", tau), dtype=float)
         if K < grado + 1:
             raise ValueError(f"K={K} < grado+1={grado + 1}.")

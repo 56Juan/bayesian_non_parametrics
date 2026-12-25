@@ -1,12 +1,24 @@
 """Validación hacia adelante para elegir hiperparámetros con el entrenamiento.
 
-El candidato que minimiza el RMSE_F de pronóstico a `h` pasos (con varios h, el promedio de
-los RMSE_F de cada uno) sobre el tramo final del entrenamiento (con `pliegues` > 1, ventana expansiva sobre bloques consecutivos). La prueba no
-se toca: cada candidato se ajusta con las curvas anteriores al bloque que pronostica.
+Elige el candidato que minimiza el RMSE_F de pronóstico a `h` pasos (con varios h, el promedio
+de los RMSE_F de cada uno) sobre el tramo final del entrenamiento (con `pliegues` > 1, ventana
+expansiva sobre bloques consecutivos). La prueba no se toca: cada candidato se ajusta con las
+curvas anteriores al bloque que pronostica.
 
 Lo que se estime fuera del modelo con el entrenamiento (p. ej. la media semanal que se resta)
 también debe salir sólo de las filas anteriores a cada bloque: `pliegue(a)` (n, G) es lo que
 se suma a X en el bloque que empieza en a (S - S_a, ver `pipelines.etapas.CorreccionSemanal`).
+
+Funciones
+---------
+- `horizontes_validacion(h)`: normaliza los horizontes de validación a una tupla ordenada y sin
+  repetidos.
+- `bloques_de_validacion(n, ...)`: arma los bloques consecutivos de validación al final del
+  entrenamiento.
+- `validar_por_prediccion(X, tau, construir, candidatos, ...)`: elige el candidato de menor RMSE_F
+  de pronóstico en validación hacia adelante.
+- `seleccionar_por_validacion(X, dominio, construir, candidatos, ...)`: hace esa elección y la
+  devuelve en forma de `Seleccion`.
 """
 
 from __future__ import annotations
@@ -21,7 +33,22 @@ __all__ = ["bloques_de_validacion", "horizontes_validacion", "validar_por_predic
 
 
 def horizontes_validacion(h) -> tuple[int, ...]:
-    """h de validación como tupla ordenada sin repetidos: un entero o varios (p. ej. (1, 2, 3))."""
+    """Horizontes de validación como tupla ordenada y sin repetidos.
+
+    Parámetros
+    ----------
+    h : int o iterable de int
+        Un horizonte o varios, p. ej. (1, 2, 3).
+
+    Devuelve
+    --------
+    tuple[int, ...]
+        Horizontes en orden creciente.
+
+    Restricciones
+    -------------
+    - Enteros >= 1 y al menos uno (ValueError).
+    """
     hs = (h,) if np.isscalar(h) else tuple(h)
     if not hs or any(int(x) != x or x < 1 for x in hs):
         raise ValueError("h debe ser un entero >= 1 o una secuencia de ellos.")
@@ -29,13 +56,49 @@ def horizontes_validacion(h) -> tuple[int, ...]:
 
 
 def _h_guardado(h):
-    """Como se guarda en `Seleccion.validacion`: entero si es uno solo."""
+    """Forma en que se guarda h en `Seleccion.validacion`.
+
+    Parámetros
+    ----------
+    h : int o iterable de int
+        Horizonte o horizontes.
+
+    Devuelve
+    --------
+    int o tuple[int, ...]
+        Entero si es uno solo; tupla si son varios.
+
+    Restricciones
+    -------------
+    - Las de `horizontes_validacion`.
+    """
     hs = horizontes_validacion(h)
     return hs[0] if len(hs) == 1 else hs
 
 
 def bloques_de_validacion(n: int, frac_val: float = 0.2, pliegues: int = 1) -> list[tuple[int, int]]:
-    """[(a, b)]: ajustar con X[:a] y evaluar sobre X[a:b]; bloques consecutivos al final."""
+    """Bloques consecutivos de validación al final del entrenamiento.
+
+    Parámetros
+    ----------
+    n : int
+        Número de curvas de entrenamiento.
+    frac_val : float, por defecto 0.2
+        Fracción final del entrenamiento que se usa para validar, en (0, 1).
+    pliegues : int, por defecto 1
+        Bloques consecutivos de la validación, con ventana expansiva.
+
+    Devuelve
+    --------
+    list[tuple[int, int]]
+        [(a, b)]: ajustar con X[:a] y evaluar sobre X[a:b].
+
+    Restricciones
+    -------------
+    - 0 < frac_val < 1 y pliegues >= 1 (ValueError).
+    - Se validan al menos 2 curvas por bloque, aunque `frac_val` dé menos; no comprueba que n
+      alcance.
+    """
     if not 0 < frac_val < 1:
         raise ValueError("frac_val debe estar en (0, 1).")
     if pliegues < 1:
@@ -48,17 +111,48 @@ def bloques_de_validacion(n: int, frac_val: float = 0.2, pliegues: int = 1) -> l
 def validar_por_prediccion(X, tau, construir, candidatos, h=1,
                            frac_val: float = 0.2, pliegues: int = 1, pesos_tau=None,
                            rtol: float = 1e-9, pliegue=None):
-    """(mejor, {candidato: RMSE_F}) por pronóstico iterado a h pasos en validación hacia adelante.
+    """Elige el candidato de menor RMSE_F de pronóstico en validación hacia adelante.
 
-    `h`: un entero o varios; con varios, el error de un candidato es el promedio de sus RMSE_F
-    a cada h (mismos bloques).
+    En cada bloque, el candidato se ajusta con las curvas anteriores y pronostica, iterado, las del
+    bloque. Gana el primero, en el orden de `candidatos`, con error <= mínimo * (1 + rtol): un
+    empate numérico (p. ej. d o k sobre el rango de las curvas) no elige al candidato mayor por
+    redondeo.
 
-    `construir(c)` devuelve un modelo sin ajustar (contrato `ModeloFAR`). Los candidatos
-    que no se pueden ajustar con ese tramo (o dan un error no finito) se saltan; si ninguno
-    sirve, ValueError. Gana el primero, en el orden de `candidatos`, con error <= mínimo *
-    (1 + rtol): un empate numérico (p. ej. d o k sobre el rango de las curvas) no elige al
-    candidato mayor por redondeo. `pliegue(a)` (n, G), si se da, se suma a X en el bloque que
-    empieza en a: el ajuste, los orígenes y los objetivos de ese bloque usan X + pliegue(a).
+    Parámetros
+    ----------
+    X : array-like (n, G)
+        Curvas de entrenamiento en orden temporal.
+    tau : array-like (G,) o Dominio
+        Grilla de τ, o el `Dominio` que ya trae su ponderación.
+    construir : callable
+        `construir(c)` devuelve un modelo sin ajustar (contrato `ModeloFAR`).
+    candidatos : iterable
+        Candidatos a probar, en orden de preferencia; deben poder ser clave de un dict.
+    h : int o iterable de int, por defecto 1
+        Horizonte; con varios, el error es el promedio de los RMSE_F de cada h (mismos bloques).
+    frac_val : float, por defecto 0.2
+        Fracción final del entrenamiento que se usa para validar, en (0, 1).
+    pliegues : int, por defecto 1
+        Bloques consecutivos de la validación, con ventana expansiva.
+    pesos_tau : array-like (G,) o None, por defecto None
+        Ponderación no negativa de las regiones de τ; None es uniforme.
+    rtol : float, por defecto 1e-09
+        Tolerancia relativa para declarar un empate.
+    pliegue : callable o None, por defecto None
+        `pliegue(a)` (n, G) se suma a X en el bloque que empieza en a: ajuste, orígenes y objetivos
+        usan X + pliegue(a).
+
+    Devuelve
+    --------
+    tuple[object, dict]
+        (mejor candidato, {candidato: RMSE_F} de los ajustables).
+
+    Restricciones
+    -------------
+    - Sólo debe recibir curvas de entrenamiento: con filas de prueba habría look-ahead.
+    - Los candidatos que no se pueden ajustar o dan un error no finito se saltan; si ninguno sirve,
+      ValueError.
+    - Lo que se estime fuera del modelo debe entrar por `pliegue`, o la validación ve el futuro.
     """
     hs = horizontes_validacion(h)
     X = np.asarray(X, dtype=float)
@@ -92,11 +186,44 @@ def validar_por_prediccion(X, tau, construir, candidatos, h=1,
 def seleccionar_por_validacion(X, dominio, construir, candidatos, criterio: str = "prediccion",
                                parametros=("d",), frac_val: float = 0.2, pliegues: int = 1,
                                h_val=1, pliegue=None) -> tuple[object, Seleccion]:
-    """(elegido, `Seleccion`) con `validar_por_prediccion` a `h_val` pasos (uno o varios).
+    """Elección del truncamiento con `validar_por_prediccion`, en forma de `Seleccion`.
 
-    Con un solo candidato y criterio "fijo" o "varianza" evalúa la regla misma: `construir`
-    debe rehacerla en cada bloque. Si ningún candidato es ajustable, rmse_val es nan.
-    `pliegue`: ver `validar_por_prediccion`.
+    Con un solo candidato y criterio "fijo" o "varianza" evalúa la regla misma: `construir` debe
+    rehacerla en cada bloque.
+
+    Parámetros
+    ----------
+    X : array-like (n, G)
+        Curvas de entrenamiento en orden temporal.
+    dominio : Dominio
+        Grilla y pesos de cuadratura.
+    construir : callable
+        `construir(c)` devuelve un modelo sin ajustar.
+    candidatos : iterable
+        Candidatos a probar, en orden de preferencia.
+    criterio : {"fijo", "varianza", "prediccion"}, por defecto 'prediccion'
+        Cómo se eligió, para la `Seleccion`.
+    parametros : tuple[str, ...], por defecto ('d',)
+        Nombre de cada coordenada del candidato.
+    frac_val : float, por defecto 0.2
+        Fracción final del entrenamiento que se usa para validar, en (0, 1).
+    pliegues : int, por defecto 1
+        Bloques consecutivos de la validación, con ventana expansiva.
+    h_val : int o tuple[int, ...], por defecto 1
+        Horizonte de la validación; con varios se promedian los RMSE_F.
+    pliegue : callable o None, por defecto None
+        `pliegue(a)` devuelve la corrección (n, G) que se suma a X en el bloque que empieza en a.
+
+    Devuelve
+    --------
+    tuple[object, Seleccion]
+        (elegido, `Seleccion`).
+
+    Restricciones
+    -------------
+    - Sólo debe recibir curvas de entrenamiento: con filas de prueba habría look-ahead.
+    - Si ningún candidato es ajustable: ValueError con "prediccion"; con los otros criterios,
+      rmse_val es NaN.
     """
     candidatos = list(candidatos)
     validacion = dict(frac_val=float(frac_val), pliegues=int(pliegues), h_val=_h_guardado(h_val))

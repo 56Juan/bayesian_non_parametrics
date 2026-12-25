@@ -2,6 +2,13 @@
 
 Las variantes se distinguen por color y marca (la misma en ambos gráficos); las `_dsem`,
 ajustadas sobre X menos la media semanal de entrenamiento, van en guiones o sin relleno.
+
+Funciones
+---------
+- `curva_validacion(errores, ...)`: dibuja el RMSE_F de validación contra el número de componentes,
+  una línea por variante.
+- `espectro_fpca(autovalores, ...)`: dibuja la varianza acumulada y los autovalores relativos de la
+  FPCA de entrenamiento.
 """
 
 from __future__ import annotations
@@ -16,7 +23,23 @@ _PALETA: dict[str, tuple[str, str]] = {}
 
 
 def _estilo(etiqueta: str) -> tuple[str, str, bool]:
-    """(color, marca, es_dsem), fijos por variante dentro de la sesión."""
+    """Color, marca y tipo de una variante, fijos dentro de la sesión.
+
+    Parámetros
+    ----------
+    etiqueta : str
+        Nombre de la variante; el sufijo "_dsem" indica la desestacionalizada.
+
+    Devuelve
+    --------
+    tuple[str, str, bool]
+        (color, marca, es_dsem); la variante y su `_dsem` comparten color y marca.
+
+    Restricciones
+    -------------
+    - Los estilos se asignan por orden de aparición y se guardan en `_PALETA`; los colores se
+      repiten después de 10 variantes.
+    """
     base = etiqueta.removesuffix("_dsem")
     if base not in _PALETA:
         n = len(_PALETA)
@@ -26,13 +49,34 @@ def _estilo(etiqueta: str) -> tuple[str, str, bool]:
 
 def curva_validacion(errores: dict, elegidos: dict | None = None, K: int | None = None,
                      tope_relativo: float | None = 1.5, ax=None):
-    """RMSE_F de validación contra el número de componentes (p o d), una línea por variante.
+    """RMSE_F de validación contra el número de componentes, una línea por variante.
 
-    `errores`: {etiqueta: {componentes: rmse}}; `elegidos`: {etiqueta: componentes del modelo
-    ajustado}, marcados sobre su curva (sin él, el primero con error <= mínimo * (1 + 1e-9),
-    la regla de `validar_por_prediccion`). Las variantes de un solo punto (regla de varianza)
-    van sólo como marca. `K` marca el rango de la base; `tope_relativo` corta el eje en ese
-    múltiplo del mínimo (sin ocultar los puntos).
+    Las variantes de un solo punto (regla de varianza) van sólo como marca. Sin `elegidos` se marca
+    el primero con error <= mínimo * (1 + 1e-9), la regla de `validar_por_prediccion`.
+
+    Parámetros
+    ----------
+    errores : dict[str, dict[int, float]]
+        {etiqueta: {componentes: rmse}}.
+    elegidos : dict[str, int] o None, por defecto None
+        {etiqueta: componentes del modelo ajustado}, que se marcan.
+    K : int o None, por defecto None
+        Rango de la base, que se marca con una línea.
+    tope_relativo : float o None, por defecto 1.5
+        Corta el eje y en ese múltiplo del mínimo, sin ocultar las marcas de un solo punto; None no
+        lo corta.
+    ax : matplotlib.axes.Axes o None, por defecto None
+        Ejes donde dibujar; None crea una figura nueva.
+
+    Devuelve
+    --------
+    matplotlib.axes.Axes
+        Los ejes dibujados.
+
+    Restricciones
+    -------------
+    - Cada elegido debe estar entre los componentes evaluados de su variante (KeyError).
+    - Los errores deben ser de validación, no de la prueba.
     """
     ax = ax or plt.subplots(figsize=(6, 3.8))[1]
     minimo, puntos = np.inf, []
@@ -60,12 +104,36 @@ def curva_validacion(errores: dict, elegidos: dict | None = None, K: int | None 
 
 def espectro_fpca(autovalores: dict, elegidos: dict | None = None, varianza: float | None = None,
                   K: int | None = None, piso: float = 1e-12, axes=None):
-    """FPCA de entrenamiento: varianza explicada acumulada (arriba) y λ_j / λ_1 en escala log,
-    cortada en `piso` (abajo).
+    """Espectro de la FPCA de entrenamiento: varianza acumulada y autovalores relativos.
 
-    `autovalores`: {sufijo: λ_j de mayor a menor}, con sufijo "" (X) o "_dsem" (X menos la
-    media semanal, en guiones). `elegidos`: {etiqueta: componentes}, cada una marcada sobre la
-    acumulada de su sufijo con el estilo de `curva_validacion`.
+    Arriba, la varianza explicada acumulada; abajo, λ_j / λ_1 en escala log, cortada en `piso`. Los
+    elegidos se marcan sobre la acumulada de su sufijo con el estilo de `curva_validacion`.
+
+    Parámetros
+    ----------
+    autovalores : dict[str, array-like]
+        {sufijo: λ_j de mayor a menor}, con sufijo "" (X) o "_dsem" (X menos la media semanal, en
+        guiones).
+    elegidos : dict[str, int] o None, por defecto None
+        {etiqueta: componentes del modelo ajustado}, que se marcan.
+    varianza : float o None, por defecto None
+        Proporción de varianza que se marca con una línea.
+    K : int o None, por defecto None
+        Rango de la base, que se marca con una línea.
+    piso : float, por defecto 1e-12
+        Límite inferior del eje de λ_j / λ_1, > 0.
+    axes : arreglo de 2 Axes o None, por defecto None
+        Ejes (arriba, abajo); None crea una figura nueva.
+
+    Devuelve
+    --------
+    arreglo de matplotlib.axes.Axes
+        Los ejes dibujados.
+
+    Restricciones
+    -------------
+    - Cada etiqueta de `elegidos` necesita los autovalores de su sufijo (KeyError).
+    - λ_1 > 0; los autovalores deben ser los de entrenamiento.
     """
     axes = axes if axes is not None else plt.subplots(2, 1, figsize=(6, 6), sharex=True)[1]
     acum = {}

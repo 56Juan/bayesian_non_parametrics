@@ -30,6 +30,33 @@ sigma^2 > 0; los valores bajo `piso_` se llevan a ese piso (`frac_piso_` los cue
 Estacionariedad: `persistencia()` (radio espectral del operador medio) no basta cuando eps
 tiene colas pesadas; `exponente_lyapunov` ("hs": condicion del paper; "producto": el
 exponente superior) y el aviso de `ajustar` la revisan sobre el operador aleatorio.
+
+Clases
+------
+- `FGARCH11`: FGARCH(1,1) funcional, con exógena opcional (FGARCH-X). Hereda de `ModeloVarianza`.
+    - `con_bsplines(tau, M, ...)`: construye el modelo con base de B-splines, no negativa y de
+      soporte local.
+    - `con_fourier(tau, M, ...)`: construye el modelo con base de Fourier, con signos.
+    - `con_fpca(tau, Y_ent, ...)`: construye el modelo con las autofunciones de la covarianza de
+      los cuadrados.
+    - `con_base(tau, base, ...)`: construye el modelo con la base indicada por nombre.
+    - `forma_escalar(tau, Y_ent, ...)`: construye la gemela escalar, en que la varianza cambia de
+      nivel pero no de forma.
+    - `M`: número de funciones de la base.
+    - `proyectar_cuadrados(Y)`: proyecta los cuadrados de las curvas sobre la base.
+    - `proyectar_exogena(Y, Z)`: proyecta la exógena, normalizada por su media de entrenamiento.
+    - `ajustar(Y, ...)`: estima los parámetros, el piso y los cuantiles de eps con el
+      entrenamiento.
+    - `varianza_en_muestra(Y, ...)`: calcula la varianza condicional a un paso de cada día
+      observado.
+    - `pronostico_varianza(Y, ...)`: pronostica la varianza, iterada a h pasos, desde cada día.
+    - `persistencia()`: calcula el radio espectral del operador medio, (A + B) Gram.
+    - `exponente_lyapunov(...)`: calcula el exponente de Lyapunov, que decide la estacionariedad.
+    - `omega()`: devuelve el intercepto delta(τ) de la varianza en la grilla.
+    - `nucleo_alpha()`: devuelve el núcleo alpha(τ, s), la reacción a los cuadrados de ayer.
+    - `nucleo_beta()`: devuelve el núcleo beta(τ, s), la persistencia de la varianza.
+    - `nucleo_gamma()`: devuelve el núcleo gamma(τ, s) de la exógena.
+    - `n_parametros()`: cuenta los parámetros de la recursión.
 """
 
 from __future__ import annotations
@@ -52,9 +79,96 @@ BASES = ("bspline", "fourier", "fpca")
 
 
 class FGARCH11(ModeloVarianza):
+    """FGARCH(1,1) funcional de Aue, Horváth y Pellatt (2017), con exógena opcional (FGARCH-X).
+
+    Normalmente se construye con `con_bsplines`, `con_fourier`, `con_fpca` o `con_base`; el
+    constructor recibe una base Phi ya evaluada.
+
+    Modelo
+    ------
+    Heterocedasticidad condicional funcional:
+        y_t(τ) = sigma_t(τ) eps_t(τ),
+        sigma_t²(τ) = delta(τ) + ∫ alpha(τ,s) y_{t-1}²(s) ds + ∫ beta(τ,s) sigma_{t-1}²(s) ds
+                      [+ ∫ gamma(τ,s) Z_{t-1}(s) ds].
+    Proyectado sobre la base queda lineal: s_t = d + A u_{t-1} + B v_{t-1} [+ C z_{t-1}].
+
+    Supuestos
+    ---------
+    - Las curvas tienen media condicional cero: son innovaciones, no la serie original.
+    - y_t = sigma_t eps_t, con eps_t independientes e idénticamente distribuidas y E[eps_t(τ)²] =
+      1.
+    - delta, alpha y beta son no negativos (sólo se garantiza con una base no negativa).
+    - Existe solución estacionaria: exponente de Lyapunov "producto" negativo.
+    - delta y los núcleos viven en el espacio que genera la base.
+
+    Parámetros del modelo
+    ---------------------
+    - d (`d_`) o delta (`omega()`), el intercepto.
+    - A (`A_`) o alpha (`nucleo_alpha()`), la reacción a los cuadrados de ayer.
+    - B (`B_`) o beta (`nucleo_beta()`), la persistencia de la varianza.
+    - C (`C_`) o gamma (`nucleo_gamma()`), el efecto de la exógena.
+
+    Ajuste
+    ------
+    "mco" (por defecto): mínimos cuadrados de la recursión truncada del paper sobre las
+    proyecciones de y². "qml": cuasi-verosimilitud, sólo con base no negativa. Ambos con L-BFGS-B y
+    gradiente exacto. Después se calibran los cuantiles de eps con el entrenamiento.
+
+    Parámetros
+    ----------
+    tau : array-like (G,) o Dominio
+        Grilla de τ, o el `Dominio` que ya trae su ponderación.
+    Phi : array-like (G, M) o (G,)
+        Funciones de la base evaluadas en la grilla.
+    pesos_tau : array-like (G,) o None, por defecto None
+        Ponderación no negativa de las regiones de τ; None es uniforme.
+    maxiter : int, por defecto 2000
+        Iteraciones máximas del optimizador.
+    exogena : bool, por defecto False
+        True agrega la curva exógena Z.
+    estimador : {"mco", "qml"}, por defecto 'mco'
+        Criterio de estimación.
+    inicio : {"intercepto", "cero", "media"}, por defecto 'intercepto'
+        Tratamiento del pasado no observado en "mco".
+    intercepto : {"mco", "media"}, por defecto 'mco'
+        "media" reemplaza el intercepto estimado por delta~ (ver `_intercepto_por_media`).
+    positividad : bool o None, por defecto None
+        True impone parámetros no negativos; None lo activa si la base es no negativa.
+
+    Atributos
+    ---------
+    d_, A_, B_, C_ : np.ndarray (M,), (M, M), (M, M), (M, M)
+        Parámetros estimados.
+    delta_fuera_ : np.ndarray (G,)
+        Parte de delta~ fuera del espacio de la base.
+    objetivo_, qml_ : float, float o None
+        Criterio en el óptimo; `qml_` es None con "mco".
+    piso_, frac_piso_ : float, float
+        Piso de sigma² y fracción de valores de entrenamiento que lo tocan.
+    gram_ : np.ndarray (M, M)
+        Gram de la base.
+
+    Restricciones
+    -------------
+    - Phi debe ser (G, M) con columnas linealmente independientes (ValueError).
+    - "qml", la exógena y positividad=True exigen una base no negativa (ValueError).
+    - intercepto="media" no está definido con exógena (ValueError).
+    - Con una base con signos sigma² puede salir <= 0: esos valores se llevan a `piso_`.
+    """
+
     def __init__(self, tau, Phi, pesos_tau=None, maxiter: int = 2000, exogena: bool = False, *,
                  estimador: str = "mco", inicio: str = "intercepto", intercepto: str = "mco",
                  positividad: bool | None = None):
+        """Valida la combinación de base, estimador y restricciones, y calcula la Gram.
+
+        Parámetros
+        ----------
+        Los de la clase (ver `FGARCH11`).
+
+        Restricciones
+        -------------
+        - ValueError si la configuración no es válida (ver la clase).
+        """
         super().__init__(tau, pesos_tau)
         Phi = np.asarray(Phi, dtype=float)
         if Phi.ndim == 1:
@@ -95,25 +209,97 @@ class FGARCH11(ModeloVarianza):
     # ---------- constructores ----------
     @classmethod
     def con_bsplines(cls, tau, M: int, grado: int = 3, pesos_tau=None, **kw) -> "FGARCH11":
+        """Modelo con base de B-splines: no negativa y de soporte local.
+
+        Parámetros
+        ----------
+        tau : array-like (G,) o Dominio
+            Grilla de τ, o el `Dominio` que ya trae su ponderación.
+        M : int
+            Número de funciones.
+        grado : int, por defecto 3
+            Grado de los splines; se recorta a M - 1.
+        pesos_tau : array-like (G,) o None, por defecto None
+            Ponderación no negativa de las regiones de τ; None es uniforme.
+        **kw : dict
+            Opciones del constructor (estimador, inicio, exogena, ...).
+
+        Devuelve
+        --------
+        FGARCH11
+            Modelo sin ajustar.
+
+        Restricciones
+        -------------
+        - 1 <= M <= G.
+        """
         grado = min(grado, M - 1)
         return cls(tau, BaseBSpline(tau, M, grado, pesos_tau).Phi, pesos_tau, **kw)
 
     @classmethod
     def con_fourier(cls, tau, M: int, pesos_tau=None, **kw) -> "FGARCH11":
-        """Base de Fourier de M funciones (M impar); con signos, sin cotas de positividad."""
+        """Modelo con base de Fourier; con signos, sin cotas de positividad.
+
+        Parámetros
+        ----------
+        tau : array-like (G,) o Dominio
+            Grilla de τ, o el `Dominio` que ya trae su ponderación.
+        M : int
+            Número de funciones.
+        pesos_tau : array-like (G,) o None, por defecto None
+            Ponderación no negativa de las regiones de τ; None es uniforme.
+        **kw : dict
+            Opciones del constructor.
+
+        Devuelve
+        --------
+        FGARCH11
+            Modelo sin ajustar.
+
+        Restricciones
+        -------------
+        - M impar y <= G (ValueError).
+        - No admite "qml" ni exógena si M > 1.
+        """
         return cls(tau, BaseFourier(tau, M, pesos_tau).Phi, pesos_tau, **kw)
 
     @classmethod
     def con_fpca(cls, tau, Y_ent, M: int | None = None, varianza: float = 0.9,
                  max_componentes: int = 5, pesos_tau=None, **kw) -> "FGARCH11":
-        """Base = autofunciones de D_n, la covarianza empirica de los cuadrados (paper, 3.8).
+        """Modelo con base de autofunciones de D_n, la covarianza empírica de los cuadrados (3.8).
 
-        Con `M` se fija el numero de autofunciones; sin `M`, es el menor que explica la
-        proporcion `varianza` de la variabilidad de y^2 (tope `max_componentes`).
-        `Y_ent` es el entrenamiento: nada de la prueba entra a la base. Las autofunciones
-        tienen signos y sigma^2 = Phi s puede salir <= 0 donde Phi < 0; por eso el
-        intercepto por defecto es delta~ (`intercepto="media"`), que ancla la media de
-        largo plazo a la curva media de y^2.
+        Con `M` se fija el número de autofunciones; sin `M`, es el menor que explica la proporción
+        `varianza` de la variabilidad de y². Las autofunciones tienen signos y sigma² = Phi s puede
+        salir <= 0 donde Phi < 0; por eso el intercepto por defecto es delta~
+        (`intercepto="media"`), que ancla la media de largo plazo a la curva media de y².
+
+        Parámetros
+        ----------
+        tau : array-like (G,) o Dominio
+            Grilla de τ, o el `Dominio` que ya trae su ponderación.
+        Y_ent : array-like (T, G)
+            Curvas de innovación de entrenamiento.
+        M : int o None, por defecto None
+            Número de autofunciones; None lo elige con `varianza`.
+        varianza : float, por defecto 0.9
+            Proporción de varianza de y² a explicar, en (0, 1].
+        max_componentes : int, por defecto 5
+            Tope de M cuando se elige por varianza.
+        pesos_tau : array-like (G,) o None, por defecto None
+            Ponderación no negativa de las regiones de τ; None es uniforme.
+        **kw : dict
+            Opciones del constructor.
+
+        Devuelve
+        --------
+        FGARCH11
+            Modelo sin ajustar, con `lam_fpca_` (autovalores) y `varianza_fpca_` (proporción
+            acumulada).
+
+        Restricciones
+        -------------
+        - Sólo debe recibir curvas de entrenamiento: con filas de prueba habría look-ahead.
+        - M entre 1 y min(T, G) (ValueError).
         """
         dom = como_dominio(tau, pesos_tau)
         kw.setdefault("intercepto", "media")             # con signos, delta~ evita sigma^2 <= 0
@@ -130,7 +316,30 @@ class FGARCH11(ModeloVarianza):
 
     @classmethod
     def con_base(cls, tau, base: str, M: int | None = None, Y_ent=None, **kw) -> "FGARCH11":
-        """Construye con la base por nombre: "bspline", "fourier" o "fpca" (esta pide `Y_ent`)."""
+        """Construye el modelo con la base indicada por nombre.
+
+        Parámetros
+        ----------
+        tau : array-like (G,) o Dominio
+            Grilla de τ, o el `Dominio` que ya trae su ponderación.
+        base : {"bspline", "fourier", "fpca"}
+            Base de proyección.
+        M : int o None, por defecto None
+            Número de funciones; None sólo sirve con "fpca".
+        Y_ent : array-like (T, G) o None, por defecto None
+            Curvas de entrenamiento; obligatorias con "fpca".
+        **kw : dict
+            Opciones del constructor correspondiente.
+
+        Devuelve
+        --------
+        FGARCH11
+            Modelo sin ajustar.
+
+        Restricciones
+        -------------
+        - ValueError si `base` no es válida o falta `Y_ent` con "fpca".
+        """
         if base == "bspline":
             return cls.con_bsplines(tau, M, **kw)
         if base == "fourier":
@@ -143,20 +352,88 @@ class FGARCH11(ModeloVarianza):
 
     @classmethod
     def forma_escalar(cls, tau, Y_ent, pesos_tau=None, **kw) -> "FGARCH11":
-        """Gemela escalar: sigma_t^2(tau) = kappa(tau) s_t, kappa = media de y^2 en entrenamiento."""
+        """Gemela escalar: sigma_t²(τ) = kappa(τ) s_t, con kappa la media de y² en entrenamiento.
+
+        Es un FGARCH con M = 1: la varianza cambia de nivel, pero no de forma.
+
+        Parámetros
+        ----------
+        tau : array-like (G,) o Dominio
+            Grilla de τ, o el `Dominio` que ya trae su ponderación.
+        Y_ent : array-like (T, G)
+            Curvas de innovación de entrenamiento.
+        pesos_tau : array-like (G,) o None, por defecto None
+            Ponderación no negativa de las regiones de τ; None es uniforme.
+        **kw : dict
+            Opciones del constructor.
+
+        Devuelve
+        --------
+        FGARCH11
+            Modelo sin ajustar, con una sola función de base.
+
+        Restricciones
+        -------------
+        - Sólo debe recibir curvas de entrenamiento: con filas de prueba habría look-ahead.
+        - Las curvas no pueden ser todas nulas.
+        """
         kappa = np.mean(curvas(Y_ent, np.size(getattr(tau, "tau", tau))) ** 2, axis=0)
         return cls(tau, kappa / max(kappa.max(), 1e-300), pesos_tau, **kw)
 
     @property
     def M(self) -> int:
+        """Número de funciones de la base.
+
+        Devuelve
+        --------
+        int
+            Columnas de Phi.
+
+        Restricciones
+        -------------
+        - Sólo lectura.
+        """
         return self.Phi.shape[1]
 
     # ---------- coordenadas ----------
     def proyectar_cuadrados(self, Y) -> np.ndarray:
+        """Proyecciones de los cuadrados, u_t = <y_t², φ>.
+
+        Parámetros
+        ----------
+        Y : array-like (n, G)
+            Curvas de innovación en orden temporal.
+
+        Devuelve
+        --------
+        np.ndarray (n, M)
+            Una fila por día.
+
+        Restricciones
+        -------------
+        - Y debe tener G columnas (ValueError) y ningún NaN; los NaN no se validan.
+        """
         return (curvas(Y, self.tau.size) ** 2 * self.w) @ self.Phi
 
     def proyectar_exogena(self, Y, Z) -> np.ndarray:
-        """z_t normalizado (n, M); ceros si el modelo no usa exogena."""
+        """Proyecciones de la exógena, normalizadas por su media de entrenamiento.
+
+        Parámetros
+        ----------
+        Y : array-like (n, G)
+            Curvas de innovación en orden temporal.
+        Z : array-like (n, G) o None
+            Curva exógena, una fila por curva de Y; sólo se usa en el FGARCH-X.
+
+        Devuelve
+        --------
+        np.ndarray (n, M)
+            z_t; ceros si el modelo no usa exógena.
+
+        Restricciones
+        -------------
+        - Con exógena, Z es obligatoria, no negativa y con una fila por curva de Y (ValueError).
+        """
         n = curvas(Y, self.tau.size).shape[0]
         if not self.exogena:
             return np.zeros((n, self.M))
@@ -170,6 +447,28 @@ class FGARCH11(ModeloVarianza):
 
     # ---------- ajuste ----------
     def ajustar(self, Y, Z=None) -> "FGARCH11":
+        """Estima los parámetros, el piso y los cuantiles de eps con el entrenamiento.
+
+        Parámetros
+        ----------
+        Y : array-like (T, G)
+            Curvas de innovación (media cero) del entrenamiento, en orden temporal.
+        Z : array-like (T, G) o None, por defecto None
+            Curva exógena de entrenamiento; obligatoria si `exogena`.
+
+        Devuelve
+        --------
+        FGARCH11
+            El mismo modelo, ajustado.
+
+        Restricciones
+        -------------
+        - Al menos 10 curvas (ValueError).
+        - Sólo debe recibir curvas de entrenamiento: con filas de prueba habría look-ahead.
+        - Y debe tener G columnas (ValueError) y ningún NaN; los NaN no se validan.
+        - Avisa (no falla) si la persistencia es >= 1, si el exponente de Lyapunov "producto" es >=
+          0 o si el optimizador no converge.
+        """
         Y = curvas(Y, self.tau.size)
         U = self.proyectar_cuadrados(Y)
         if U.shape[0] < 10:
@@ -203,11 +502,28 @@ class FGARCH11(ModeloVarianza):
         return self
 
     def _intercepto_por_media(self, Y, U) -> None:
-        """delta~ = ybar2 - (alpha + beta) ybar2 (paper, sec. 4.1): reemplaza al intercepto MCO.
+        """Reemplaza el intercepto MCO por delta~ = ybar2 - (alpha + beta) ybar2 (paper, sec. 4.1).
 
-        La parte de delta~ dentro del span de la base pasa a `d_`; la ortogonal a ese span
-        queda en `delta_fuera_` y se suma a toda varianza. Asi la media de largo plazo
-        del modelo reproduce la curva media de y^2 del entrenamiento.
+        La parte de delta~ dentro del espacio de la base pasa a `d_`; la ortogonal queda en
+        `delta_fuera_` y se suma a toda varianza. Así la media de largo plazo del modelo reproduce
+        la curva media de y² del entrenamiento.
+
+        Parámetros
+        ----------
+        Y : np.ndarray (T, G)
+            Curvas de entrenamiento.
+        U : np.ndarray (T, M)
+            Proyecciones de sus cuadrados.
+
+        Devuelve
+        --------
+        None
+            Actualiza `d_` y `delta_fuera_`.
+
+        Restricciones
+        -------------
+        - Requiere `A_` y `B_` ya estimadas; no considera la exógena.
+        - delta~ puede ser negativo en algún τ si la persistencia es alta.
         """
         ubar = U.mean(axis=0)
         delta = (Y**2).mean(axis=0) - self.Phi @ ((self.A_ + self.B_) @ ubar)
@@ -216,7 +532,25 @@ class FGARCH11(ModeloVarianza):
 
     # ---------- filtrado y pronostico ----------
     def _coef_un_paso(self, Y, Z=None) -> np.ndarray:
-        """Fila t (t = 0..n): s_{t | t-1}; la fila n es el pronostico de la curva siguiente."""
+        """Coeficientes s_{t | t-1} de la varianza, con el pronóstico de la curva siguiente.
+
+        Parámetros
+        ----------
+        Y : array-like (n, G)
+            Curvas de innovación en orden temporal.
+        Z : array-like (n, G) o None, por defecto None
+            Curva exógena, una fila por curva de Y; sólo se usa en el FGARCH-X.
+
+        Devuelve
+        --------
+        np.ndarray (n + 1, M)
+            Fila t: s_{t | t-1}; la fila n es la curva siguiente a la última.
+
+        Restricciones
+        -------------
+        - El modelo debe estar ajustado (RuntimeError).
+        - El filtro siempre arranca en `u0_` y `z0_`, los promedios de entrenamiento.
+        """
         if self.d_ is None:
             raise RuntimeError("Ajustar el modelo antes de filtrar.")
         U, Zx = self.proyectar_cuadrados(Y), self.proyectar_exogena(Y, Z)
@@ -225,10 +559,53 @@ class FGARCH11(ModeloVarianza):
         return S
 
     def varianza_en_muestra(self, Y, Z=None) -> np.ndarray:
+        """Varianza condicional a un paso de cada día observado.
+
+        Parámetros
+        ----------
+        Y : array-like (n, G)
+            Curvas de innovación en orden temporal.
+        Z : array-like (n, G) o None, por defecto None
+            Curva exógena, una fila por curva de Y; sólo se usa en el FGARCH-X.
+
+        Devuelve
+        --------
+        np.ndarray (n, G)
+            Fila t: sigma²_{t | t-1}, no menor que `piso_`.
+
+        Restricciones
+        -------------
+        - El modelo debe estar ajustado (RuntimeError).
+        - Los parámetros quedan fijos: sólo se filtra, con información hasta t - 1.
+        """
         cruda = self._coef_un_paso(Y, Z)[:-1] @ self.Phi.T + self.delta_fuera_
         return np.maximum(cruda, self.piso_)
 
     def pronostico_varianza(self, Y, h: int = 1, Z=None) -> np.ndarray:
+        """Pronóstico iterado de la varianza a h pasos desde cada día.
+
+        Para h > 1 reemplaza los cuadrados futuros por su esperanza y la exógena por su media de
+        entrenamiento.
+
+        Parámetros
+        ----------
+        Y : array-like (n, G)
+            Curvas de innovación en orden temporal.
+        h : int, por defecto 1
+            Horizonte del pronóstico, en pasos (días).
+        Z : array-like (n, G) o None, por defecto None
+            Curva exógena, una fila por curva de Y; sólo se usa en el FGARCH-X.
+
+        Devuelve
+        --------
+        np.ndarray (n, G)
+            Fila t: sigma²_{t+h | t}, no menor que `piso_`.
+
+        Restricciones
+        -------------
+        - `h` >= 1 (ValueError).
+        - El modelo debe estar ajustado (RuntimeError).
+        """
         if h < 1:
             raise ValueError("h debe ser >= 1.")
         S = self._coef_un_paso(Y, Z)[1:]                 # fila t: s_{t+1 | t}
@@ -240,22 +617,50 @@ class FGARCH11(ModeloVarianza):
 
     # ---------- diagnostico ----------
     def persistencia(self) -> float:
-        """Radio espectral de (A + B) Gram: < 1 para estacionariedad en covarianza de v_t."""
+        """Radio espectral de (A + B) Gram.
+
+        Devuelve
+        --------
+        float
+            < 1 para estacionariedad en covarianza de v_t.
+
+        Restricciones
+        -------------
+        - El modelo debe estar ajustado.
+        - No basta para la estacionariedad si eps tiene colas pesadas: revisar
+          `exponente_lyapunov`.
+        """
         return float(np.max(np.abs(np.linalg.eigvals((self.A_ + self.B_) @ self.gram_))))
 
     def exponente_lyapunov(self, metodo: str = "hs") -> float:
-        """Exponente de Lyapunov del operador aleatorio gamma_t(t,s) = alpha(t,s) eps_t^2(s) + beta(t,s).
+        """Exponente de Lyapunov del operador aleatorio alpha(τ,s) eps_t²(s) + beta(τ,s).
 
-        "hs"        E log ||gamma_0||_S con la norma de Hilbert-Schmidt: la condicion (2.1) del
-                    Teorema 2.1 del paper (< 0 basta para una solucion estrictamente
-                    estacionaria). Es suficiente, no necesaria, y con eps rugoso es muy
-                    conservadora: ||alpha eps^2||_S crece con sqrt(E eps^4) aunque la integral
-                    promedie el ruido.
-        "producto"  exponente superior: crecimiento medio de ||gamma_t ... gamma_1 x|| con los
-                    eps de entrenamiento (iteracion de un vector en las M coordenadas de la
-                    base, donde vive el rango de gamma). Es el que decide estacionariedad;
-                    siempre <= "hs".
         La esperanza se aproxima con los eps de entrenamiento.
+
+          "hs"        E log ||gamma_0||_S con la norma de Hilbert-Schmidt: la condición (2.1) del
+                      Teorema 2.1 del paper (< 0 basta para una solución estrictamente
+                      estacionaria). Es suficiente, no necesaria, y con eps rugoso es muy
+                      conservadora: ||alpha eps²||_S crece con sqrt(E eps⁴) aunque la integral
+                      promedie el ruido.
+          "producto"  exponente superior: crecimiento medio de ||gamma_t ... gamma_1 x|| con los
+                      eps de entrenamiento (iteración de un vector en las M coordenadas de la
+                      base, donde vive el rango de gamma). Es el que decide estacionariedad;
+                      siempre <= "hs".
+
+        Parámetros
+        ----------
+        metodo : {"hs", "producto"}, por defecto 'hs'
+            Norma con que se mide el crecimiento.
+
+        Devuelve
+        --------
+        float
+            Exponente; < 0 indica estacionariedad (-inf si el producto se anula).
+
+        Restricciones
+        -------------
+        - El modelo debe estar ajustado (RuntimeError).
+        - ValueError si `metodo` no es válido.
         """
         if self.E_ent_ is None:
             raise RuntimeError("Ajustar el modelo antes de pedir el exponente.")
@@ -280,17 +685,71 @@ class FGARCH11(ModeloVarianza):
         return float(acum / (len(e2) - calentamiento))
 
     def omega(self) -> np.ndarray:
+        """Intercepto delta(τ) de la varianza en la grilla.
+
+        Devuelve
+        --------
+        np.ndarray (G,)
+            Incluye la parte fuera de la base (`delta_fuera_`).
+
+        Restricciones
+        -------------
+        - El modelo debe estar ajustado.
+        """
         return self.Phi @ self.d_ + self.delta_fuera_
 
     def nucleo_alpha(self) -> np.ndarray:
+        """Núcleo alpha(τ, s) en la grilla: reacción a los cuadrados de ayer.
+
+        Devuelve
+        --------
+        np.ndarray (G, G)
+            Fila τ (varianza de hoy), columna s (cuadrado de ayer).
+
+        Restricciones
+        -------------
+        - El modelo debe estar ajustado.
+        """
         return self.Phi @ self.A_ @ self.Phi.T
 
     def nucleo_beta(self) -> np.ndarray:
+        """Núcleo beta(τ, s) en la grilla: persistencia de la varianza.
+
+        Devuelve
+        --------
+        np.ndarray (G, G)
+            Fila τ (varianza de hoy), columna s (varianza de ayer).
+
+        Restricciones
+        -------------
+        - El modelo debe estar ajustado.
+        """
         return self.Phi @ self.B_ @ self.Phi.T
 
     def nucleo_gamma(self) -> np.ndarray:
-        """Nucleo de la exogena, en unidades de Z normalizado por su media de entrenamiento."""
+        """Núcleo gamma(τ, s) de la exógena en la grilla.
+
+        Devuelve
+        --------
+        np.ndarray (G, G)
+            En unidades de Z normalizada por su media de entrenamiento; ceros sin exógena.
+
+        Restricciones
+        -------------
+        - El modelo debe estar ajustado.
+        """
         return self.Phi @ self.C_ @ self.Phi.T
 
     def n_parametros(self) -> int:
+        """Número de parámetros de la recursión.
+
+        Devuelve
+        --------
+        int
+            M + 2M², o M + 3M² con exógena.
+
+        Restricciones
+        -------------
+        - No cuenta `delta_fuera_` ni descuenta los parámetros que quedan en la cota cero.
+        """
         return self.M + (3 if self.exogena else 2) * self.M**2

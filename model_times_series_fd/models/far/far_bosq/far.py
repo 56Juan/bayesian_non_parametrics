@@ -23,6 +23,23 @@ Forma común con KO y CCA: Psi = sum a_j (x) b_j, un par por (rezago, componente
 b = v_j / sqrt(lambda_j) en el bloque del rezago y a = sum_l A_i[l, j] sqrt(lambda_j) v_l.
 `pesos_` es (d * nrez, G * nrez), con los bloques en el orden de `rezagos_`; `cargas_`,
 (d * nrez, G). `importancia_` = `autovalores_` = todos los lambda_j.
+
+Funciones
+---------
+- `ajustar_bosq(X, dominio, ...)`: construye y ajusta un `FARBosq` en un paso.
+
+Clases
+------
+- `FARBosq`: FAR de Bosq con FPCA truncada; un rezago (Yule-Walker) o varios (MCO). Hereda de
+  `ModeloFAR`.
+    - `ajustar(X)`: estima la media, la FPCA, el truncamiento y el operador con el entrenamiento.
+    - `proyectar(X)`: calcula los scores de las curvas en las autofunciones de entrenamiento.
+    - `reconstruir(xi)`: reconstruye las curvas a partir de sus scores.
+    - `predecir_scores(X, ...)`: pronostica los scores, iterado a h pasos, desde cada origen.
+    - `predecir(X, ...)`: pronostica las curvas, iterado a h pasos, desde cada origen.
+    - `radio_espectral()`: calcula el radio espectral de la matriz compañera.
+    - `nucleo(...)`: devuelve el núcleo psi_i(τ, s) de un rezago en la grilla.
+    - `error_reconstruccion(X)`: calcula el error L2 relativo de reconstruir X con d componentes.
 """
 
 from __future__ import annotations
@@ -37,7 +54,23 @@ __all__ = ["FARBosq", "ajustar_bosq"]
 
 
 def _criterio(componentes) -> str:
-    """'fijo', 'varianza' o 'prediccion' según el tipo de `componentes`."""
+    """Criterio de truncamiento según el tipo de `componentes`.
+
+    Parámetros
+    ----------
+    componentes : int, float o str
+        Especificación del usuario (ver `FARBosq`).
+
+    Devuelve
+    --------
+    str
+        "fijo" (int), "varianza" (float) o "prediccion".
+
+    Restricciones
+    -------------
+    - int >= 1, float en (0, 1] o "prediccion"; otro valor, incluido un bool, da ValueError.
+    - El tipo importa: 1 es una componente y 1.0 es toda la varianza.
+    """
     if isinstance(componentes, str):
         if componentes != "prediccion":
             raise ValueError(f"componentes de texto sólo puede ser 'prediccion'; recibido {componentes!r}.")
@@ -58,10 +91,81 @@ def _criterio(componentes) -> str:
 class FARBosq(ModeloFAR):
     """FAR de Bosq con FPCA truncada; un rezago (Yule-Walker) o varios (MCO).
 
-    Propio, además de la interfaz común: `autofunciones_` (d, G), `autovalores_` (todos los
-    lambda_j), `scores_` (T, d), `A_` = {rezago: (d, d)}, `estimador_` ("yule_walker" o
-    "mco"), `error_reconstruccion_` (L2 relativo en entrenamiento), `condicion_` =
-    lambda_1 / lambda_d, `predecir_scores`, `proyectar` y `reconstruir`.
+    Implementa el contrato `ModeloFAR`; la descomposición común Psi = sum_j a_j (x) b_j se describe
+    en el módulo.
+
+    Modelo
+    ------
+    Autorregresivo funcional de orden p (Bosq, 2000):
+        X_t - mu = sum_{i en rezagos} Psi_i (X_{t-i} - mu) + eps_t.
+    Con las curvas proyectadas en las d primeras autofunciones de C_0 queda un VAR sobre los
+    scores, xi_t = sum_i A_i xi_{t-i} + e_t, y psi_i(τ, s) = v(τ)' A_i v(s).
+
+    Supuestos
+    ---------
+    - El proceso es estacionario y de segundo orden (E||X_t||² finito); en la práctica, radio
+      espectral < 1.
+    - Los errores eps_t son curvas de media cero, no correlacionadas entre sí ni con el pasado.
+    - Todas las curvas están observadas sin faltantes en la misma grilla, a intervalos regulares de
+      tiempo.
+    - Lo que se puede predecir vive en las direcciones de mayor varianza de X_t: la FPCA no mira la
+      predicción.
+
+    Parámetros del modelo
+    ---------------------
+    - mu (`mu_`), autofunciones v_j (`autofunciones_`) y autovalores lambda_j (`autovalores_`).
+    - A_i (`A_`), una matriz (d, d) por rezago.
+    - d (`d_`), el truncamiento, que regulariza la inversa no acotada de C_0.
+
+    Ajuste
+    ------
+    FPCA de las curvas de entrenamiento por SVD, elección de d según `componentes` y estimación de
+    A: Yule-Walker, A = C_1 Lambda^{-1}, si `rezagos` es [1]; MCO de xi_t sobre los scores apilados
+    si hay más rezagos.
+
+    Parámetros
+    ----------
+    dominio : Dominio o array-like (G,)
+        Grilla y pesos de cuadratura.
+    rezagos : int o iterable de int, por defecto 1
+        Rezagos del modelo: un entero p usa 1..p; una lista, sólo ésos.
+    componentes : int, float o "prediccion", por defecto 'prediccion'
+        int, d fijo; float en (0, 1], proporción de varianza explicada; "prediccion", el d de menor
+        RMSE_F en validación hacia adelante.
+    max_componentes : int o None, por defecto None
+        Tope de d en "varianza" y "prediccion"; None es G.
+    frac_val : float, por defecto 0.2
+        Fracción final del entrenamiento que se usa para validar, en (0, 1).
+    pliegues : int, por defecto 1
+        Bloques consecutivos de la validación, con ventana expansiva.
+    h_val : int o tuple[int, ...], por defecto 1
+        Horizonte de la validación; con varios se promedian los RMSE_F.
+    pliegue : callable o None, por defecto None
+        `pliegue(a)` devuelve la corrección (n, G) que se suma a X en el bloque que empieza en a.
+
+    Atributos
+    ---------
+    autofunciones_ : np.ndarray (d, G)
+        Autofunciones v_j, ortonormales en L2.
+    autovalores_ : np.ndarray
+        Todos los lambda_j (= `importancia_`).
+    scores_ : np.ndarray (T, d)
+        Scores de entrenamiento.
+    A_ : dict[int, np.ndarray (d, d)]
+        Matriz de coeficientes por rezago.
+    estimador_ : str
+        "yule_walker" o "mco"; lo fijan los rezagos.
+    error_reconstruccion_ : float
+        Error L2 relativo de la FPCA en entrenamiento.
+    condicion_ : float
+        lambda_1 / lambda_d: qué tan mal condicionada queda la inversa.
+
+    Restricciones
+    -------------
+    - `componentes`: int >= 1, float en (0, 1] o "prediccion"; `max_componentes` >= 1 (ValueError).
+    - 0 < frac_val < 1, pliegues >= 1 y horizontes enteros >= 1 (ValueError).
+    - d no puede superar el rango numérico de las curvas centradas; con MCO, además, d * nrez < T -
+      m - 1.
     """
 
     metodo = "bosq"
@@ -70,6 +174,17 @@ class FARBosq(ModeloFAR):
     def __init__(self, dominio, rezagos=1, componentes="prediccion", *,
                  max_componentes: int | None = None, frac_val: float = 0.2, pliegues: int = 1,
                  h_val=1, pliegue=None):
+        """Valida la configuración y fija el estimador según los rezagos.
+
+        Parámetros
+        ----------
+        Los de la clase (ver `FARBosq`).
+
+        Restricciones
+        -------------
+        - ValueError si `componentes`, `max_componentes` o la validación no son válidos (ver la
+          clase).
+        """
         super().__init__(dominio, None, rezagos)
         self._criterio = _criterio(componentes)
         if max_componentes is not None and max_componentes < 1:
@@ -86,6 +201,25 @@ class FARBosq(ModeloFAR):
 
     # ---------- ajuste ----------
     def ajustar(self, X) -> "FARBosq":
+        """Estima media, FPCA, truncamiento y operador con el entrenamiento.
+
+        Parámetros
+        ----------
+        X : array-like (T, G)
+            Curvas de entrenamiento en orden temporal, sin huecos, una por fila.
+
+        Devuelve
+        --------
+        FARBosq
+            El mismo modelo, ajustado.
+
+        Restricciones
+        -------------
+        - Sólo debe recibir curvas de entrenamiento: con filas de prueba habría look-ahead.
+        - T > m + 2; d entre 1 y el rango de las curvas; con MCO, d * nrez < T - m - 1
+          (ValueError).
+        - X debe tener G columnas y ningún NaN; los NaN no se validan.
+        """
         G = self.tau.size
         X = curvas(X, G)
         T, L, m = X.shape[0], self.rezagos_, self.m
@@ -131,7 +265,28 @@ class FARBosq(ModeloFAR):
         return self
 
     def _elegir_d(self, X, s, tope: int) -> int:
-        """d según el criterio; con "prediccion" deja también la `Seleccion`."""
+        """Número de componentes según el criterio.
+
+        Con "prediccion" deja también la `Seleccion`.
+
+        Parámetros
+        ----------
+        X : np.ndarray (T, G)
+            Curvas de entrenamiento.
+        s : np.ndarray
+            Valores singulares de las curvas centradas.
+        tope : int
+            Mayor d admisible.
+
+        Devuelve
+        --------
+        int
+            d elegido; con criterio "fijo" se devuelve sin recortar y lo valida `ajustar`.
+
+        Restricciones
+        -------------
+        - ValueError si con "prediccion" ningún d es ajustable.
+        """
         if self._criterio == "fijo":
             return int(self.componentes)
         if self._criterio == "varianza":
@@ -145,7 +300,18 @@ class FARBosq(ModeloFAR):
         return int(d)
 
     def _yule_walker(self) -> np.ndarray:
-        """A = C_1 Lambda^{-1} (d, d): xi_{t+1} ~ A xi_t, con C_1 = Cov(xi_{t+1}, xi_t)."""
+        """A = C_1 Lambda^{-1}: xi_{t+1} ≈ A xi_t, con C_1 = Cov(xi_{t+1}, xi_t).
+
+        Devuelve
+        --------
+        np.ndarray (d, d)
+            Matriz de coeficientes del rezago 1.
+
+        Restricciones
+        -------------
+        - Al menos 2 curvas (ValueError) y autovalores positivos en las d componentes.
+        - Aprovecha que C_0 es diagonal en los scores.
+        """
         xi = self.scores_
         if xi.shape[0] <= 1:
             raise ValueError("Muy pocas curvas de entrenamiento.")
@@ -154,7 +320,18 @@ class FARBosq(ModeloFAR):
         return C_1 / self.autovalores_[:self.d_][None, :]          # C_0 diagonal
 
     def _mco(self) -> np.ndarray:
-        """B (d * nrez, d): xi_{t+1} ~ [xi_{t+1-i}]_{i in rezagos} @ B, por MCO."""
+        """Coeficientes por MCO: xi_{t+1} sobre [xi_{t+1-i}], i en `rezagos_`.
+
+        Devuelve
+        --------
+        np.ndarray (d * nrez, d)
+            Coeficientes, por bloques en el orden de `rezagos_`.
+
+        Restricciones
+        -------------
+        - Más ecuaciones que regresores, T - m > d * nrez (ValueError).
+        - Sin intercepto: los scores están centrados en el entrenamiento.
+        """
         xi, L, m = self.scores_, self.rezagos_, self.m
         origenes = np.arange(m - 1, xi.shape[0] - 1)
         if origenes.size <= self.d_ * len(L):
@@ -164,28 +341,112 @@ class FARBosq(ModeloFAR):
         return B
 
     def _clon(self) -> "FARBosq":
+        """Copia sin ajustar con la misma configuración (la regla, no el d resuelto).
+
+        Devuelve
+        --------
+        FARBosq
+            Modelo nuevo, listo para `ajustar`.
+
+        Restricciones
+        -------------
+        - Comparte el `Dominio` y el `pliegue` con el original.
+        """
         return FARBosq(self.dominio, self.rezagos_, self.componentes,
                        max_componentes=self.max_componentes, pliegue=self._pliegue,
                        **self._validacion)
 
     def _estimador(self) -> str:
+        """Nombre del estimador del operador, para `resumen`.
+
+        Devuelve
+        --------
+        str
+            "yule_walker" o "mco".
+
+        Restricciones
+        -------------
+        - Sólo descriptivo.
+        """
         return self.estimador_
 
     def _resumen_propio(self) -> dict:
+        """Entradas de `resumen` propias de Bosq.
+
+        Devuelve
+        --------
+        dict
+            {"condicion": lambda_1 / lambda_d}.
+
+        Restricciones
+        -------------
+        - El modelo debe estar ajustado.
+        """
         return {"condicion": self.condicion_}
 
     # ---------- coordenadas ----------
     def proyectar(self, X) -> np.ndarray:
+        """Scores de las curvas en las autofunciones de entrenamiento.
+
+        Parámetros
+        ----------
+        X : array-like (n, G)
+            Curvas en la grilla del modelo.
+
+        Devuelve
+        --------
+        np.ndarray (n, d)
+            xi_j = <X - mu, v_j>.
+
+        Restricciones
+        -------------
+        - El modelo debe estar ajustado.
+        - Las curvas deben tener G puntos en la misma grilla del modelo (ValueError).
+        """
         X = curvas(X, self.tau.size)
         return ((X - self.mu_) * self.w) @ self.autofunciones_.T
 
     def reconstruir(self, xi) -> np.ndarray:
+        """Curvas a partir de sus scores.
+
+        Parámetros
+        ----------
+        xi : array-like (n, d) o (d,)
+            Scores.
+
+        Devuelve
+        --------
+        np.ndarray (n, G)
+            mu + sum_j xi_j v_j.
+
+        Restricciones
+        -------------
+        - El modelo debe estar ajustado y la última dimensión ser d.
+        """
         return self.mu_ + np.atleast_2d(xi) @ self.autofunciones_
 
     # ---------- pronostico ----------
     def predecir_scores(self, X, h: int = 1) -> np.ndarray:
-        """(n - m + 1, d): scores del pronóstico iterado a h pasos desde cada origen con historia
-        completa."""
+        """Scores del pronóstico iterado a h pasos desde cada origen con historia completa.
+
+        Parámetros
+        ----------
+        X : array-like (n, G)
+            Bloque contiguo de curvas en orden temporal, con n >= m.
+        h : int, por defecto 1
+            Horizonte del pronóstico, en pasos (días).
+
+        Devuelve
+        --------
+        np.ndarray (n - m + 1, d)
+            Scores pronosticados, un origen por fila.
+
+        Restricciones
+        -------------
+        - El modelo debe estar ajustado (RuntimeError).
+        - `h` >= 1 (ValueError).
+        - Se necesitan al menos m curvas de historia (ValueError).
+        """
         if self.A_ is None:
             raise RuntimeError("Ajustar el modelo antes de predecir.")
         if h < 1:
@@ -198,12 +459,40 @@ class FARBosq(ModeloFAR):
         return S[:, 0]
 
     def predecir(self, X, h: int = 1) -> np.ndarray:
-        """(n - m + 1, G): la fila k pronostica (iterado) la curva h pasos después de X[k + m - 1]."""
+        """Pronóstico iterado a h pasos desde cada origen con historia completa.
+
+        Parámetros
+        ----------
+        X : array-like (n, G)
+            Bloque contiguo de curvas en orden temporal, con n >= m.
+        h : int, por defecto 1
+            Horizonte del pronóstico, en pasos (días).
+
+        Devuelve
+        --------
+        np.ndarray (n - m + 1, G)
+            La fila k pronostica la curva h pasos después de X[k + m - 1].
+
+        Restricciones
+        -------------
+        - Las de `predecir_scores`: modelo ajustado, h >= 1 y al menos m curvas.
+        - El pronóstico vive en mu más el espacio de las d autofunciones.
+        """
         return self.reconstruir(self.predecir_scores(X, h))
 
     # ---------- diagnostico ----------
     def radio_espectral(self) -> float:
-        """Radio espectral de la matriz compañera (d m x d m); < 1 si es estable."""
+        """Radio espectral de la matriz compañera (d m x d m).
+
+        Devuelve
+        --------
+        float
+            Mayor módulo de los autovalores; < 1 si el modelo es estable.
+
+        Restricciones
+        -------------
+        - El modelo debe estar ajustado.
+        """
         d, m = self.d_, self.m
         C = np.zeros((d * m, d * m))
         for i, A in self.A_.items():
@@ -212,7 +501,23 @@ class FARBosq(ModeloFAR):
         return float(np.max(np.abs(np.linalg.eigvals(C))))
 
     def nucleo(self, rezago: int | None = None) -> np.ndarray:
-        """psi_i(tau, s) en la grilla (G, G) del rezago i (por defecto, el primero de `rezagos_`)."""
+        """Núcleo psi_i(τ, s) del rezago i en la grilla.
+
+        Parámetros
+        ----------
+        rezago : int o None, por defecto None
+            Rezago del núcleo; None usa el primero de `rezagos_`.
+
+        Devuelve
+        --------
+        np.ndarray (G, G)
+            Fila τ (curva pronosticada), columna s (curva de origen).
+
+        Restricciones
+        -------------
+        - El modelo debe estar ajustado (RuntimeError).
+        - ValueError si `rezago` no está en `rezagos_`.
+        """
         if self.A_ is None:
             raise RuntimeError("Ajustar el modelo antes de pedir el nucleo.")
         i = self.rezagos_[0] if rezago is None else int(rezago)
@@ -221,7 +526,23 @@ class FARBosq(ModeloFAR):
         return self.autofunciones_.T @ self.A_[i] @ self.autofunciones_
 
     def error_reconstruccion(self, X) -> float:
-        """Error L2 relativo de reconstruir X con d componentes."""
+        """Error L2 relativo de reconstruir X con d componentes.
+
+        Parámetros
+        ----------
+        X : array-like (n, G)
+            Curvas en la grilla del modelo.
+
+        Devuelve
+        --------
+        float
+            Raíz de sum ||X - X̂||² / sum ||X - mu||²; 0 es reconstrucción exacta.
+
+        Restricciones
+        -------------
+        - El modelo debe estar ajustado.
+        - No está definido si todas las curvas son iguales a mu.
+        """
         X = curvas(X, self.tau.size)
         R = X - self.reconstruir(self.proyectar(X))
         num = np.sum(R**2 * self.w, axis=1).sum()
@@ -230,9 +551,30 @@ class FARBosq(ModeloFAR):
 
 
 def ajustar_bosq(X, dominio, rezagos=1, componentes="prediccion", **validacion) -> FARBosq:
-    """`FARBosq(dominio, rezagos, componentes, **validacion).ajustar(X)`.
+    """Construye y ajusta un `FARBosq` en un paso.
 
-    X (T, G): curvas ya representadas sobre la grilla de `dominio`, sólo entrenamiento.
-    `validacion`: max_componentes, frac_val, pliegues, h_val.
+    Equivale a `FARBosq(dominio, rezagos, componentes, **validacion).ajustar(X)`.
+
+    Parámetros
+    ----------
+    X : array-like (T, G)
+        Curvas ya representadas sobre la grilla de `dominio`, sólo entrenamiento.
+    dominio : Dominio o array-like (G,)
+        Grilla y pesos de cuadratura.
+    rezagos : int o iterable de int, por defecto 1
+        Rezagos del modelo: un entero p usa 1..p; una lista, sólo ésos.
+    componentes : int, float o "prediccion", por defecto 'prediccion'
+        Regla de truncamiento (ver `FARBosq`).
+    **validacion : dict
+        max_componentes, frac_val, pliegues, h_val y pliegue.
+
+    Devuelve
+    --------
+    FARBosq
+        Modelo ajustado.
+
+    Restricciones
+    -------------
+    - Las de `FARBosq` y `FARBosq.ajustar`.
     """
     return FARBosq(dominio, rezagos, componentes, **validacion).ajustar(X)

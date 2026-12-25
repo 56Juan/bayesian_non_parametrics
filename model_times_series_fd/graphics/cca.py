@@ -3,6 +3,16 @@
 `mapa_validacion` recibe los errores de la `Seleccion` ({(k, suavidad): RMSE_F}) de
 `seleccionar_canonico` (o la `Seleccion` misma); los demás, un
 `FARCanonico` ajustado. Todos dibujan en `ax` (o en ejes nuevos) y devuelven los ejes.
+
+Funciones
+---------
+- `mapa_validacion(errores, ...)`: dibuja el RMSE_F de validación sobre (k, suavidad), en % sobre
+  el mínimo.
+- `correlaciones(modelo, ...)`: dibuja las correlaciones canónicas al cuadrado y marca las k
+  usadas.
+- `pesos(modelo, ...)`: dibuja los primeros pesos canónicos b_j(s), un panel por rezago.
+- `cargas(modelo, ...)`: dibuja las primeras cargas a_j(τ), lo que suma cada factor a la curva
+  pronosticada.
 """
 
 from __future__ import annotations
@@ -16,8 +26,31 @@ __all__ = ["mapa_validacion", "correlaciones", "pesos", "cargas"]
 
 def mapa_validacion(errores: dict, elegido=None, tope: float = 5.0, titulo: str | None = None,
                     ax=None):
-    """RMSE_F de validación sobre (k, suavidad), en % sobre el mínimo (el color satura en
-    `tope` %); `elegido` = (k, suavidad) va en un círculo."""
+    """RMSE_F de validación sobre (k, suavidad), en % sobre el mínimo.
+
+    Parámetros
+    ----------
+    errores : dict o Seleccion
+        {(k, suavidad): RMSE_F}, o la `Seleccion` de `seleccionar_canonico`.
+    elegido : tuple[int, float] o None, por defecto None
+        (k, suavidad) que se marca con un círculo.
+    tope : float, por defecto 5.0
+        Porcentaje sobre el mínimo en que satura el color.
+    titulo : str o None, por defecto None
+        Título; None usa el propio.
+    ax : matplotlib.axes.Axes o None, por defecto None
+        Ejes donde dibujar; None crea una figura nueva.
+
+    Devuelve
+    --------
+    matplotlib.axes.Axes
+        Los ejes dibujados.
+
+    Restricciones
+    -------------
+    - `elegido` debe ser uno de los candidatos evaluados (ValueError).
+    - Las combinaciones no ajustables quedan en blanco.
+    """
     errores = getattr(errores, "errores", errores)          # acepta una `Seleccion`
     t = pd.Series(errores).unstack().sort_index()           # filas k, columnas suavidad
     minimo = np.nanmin(t.to_numpy())
@@ -39,7 +72,26 @@ def mapa_validacion(errores: dict, elegido=None, tope: float = 5.0, titulo: str 
 
 
 def correlaciones(modelo, n: int | None = None, ax=None):
-    """r_j² (`importancia_`) de las primeras n direcciones canónicas; en color, las k usadas."""
+    """Correlaciones canónicas al cuadrado, r_j²; en color, las k usadas.
+
+    Parámetros
+    ----------
+    modelo : FARCanonico
+        Modelo ajustado.
+    n : int o None, por defecto None
+        Número de direcciones a mostrar; None, todas.
+    ax : matplotlib.axes.Axes o None, por defecto None
+        Ejes donde dibujar; None crea una figura nueva.
+
+    Devuelve
+    --------
+    matplotlib.axes.Axes
+        Los ejes dibujados.
+
+    Restricciones
+    -------------
+    - El modelo debe estar ajustado. Los r_j² son regularizados: dependen de `suavidad`.
+    """
     r2 = modelo.importancia_[:n]
     j = np.arange(1, r2.size + 1)
     ax = ax or plt.subplots(figsize=(5, 3.4))[1]
@@ -51,7 +103,26 @@ def correlaciones(modelo, n: int | None = None, ax=None):
 
 
 def pesos(modelo, n: int = 3, axes=None):
-    """Primeros n pesos canónicos b_j(s), un panel por rezago (los bloques de `pesos_`)."""
+    """Primeros pesos canónicos b_j(s), un panel por rezago.
+
+    Parámetros
+    ----------
+    modelo : FARCanonico
+        Modelo ajustado.
+    n : int, por defecto 3
+        Número de pesos a dibujar; se recorta a `d_`.
+    axes : Axes, arreglo de Axes o None, por defecto None
+        Un eje por rezago; None crea una figura nueva.
+
+    Devuelve
+    --------
+    arreglo de matplotlib.axes.Axes
+        Los ejes dibujados.
+
+    Restricciones
+    -------------
+    - El modelo debe estar ajustado. Con menos ejes que rezagos, los que sobran no se dibujan.
+    """
     G, L = modelo.tau.size, modelo.rezagos_
     axes = np.atleast_1d(axes if axes is not None
                          else plt.subplots(1, len(L), figsize=(5 * len(L), 3.4))[1])
@@ -67,7 +138,26 @@ def pesos(modelo, n: int = 3, axes=None):
 
 
 def cargas(modelo, n: int = 3, ax=None):
-    """Primeras n cargas a_j(τ): lo que suma cada factor <S_t, b_j> a la curva pronosticada."""
+    """Primeras cargas a_j(τ): lo que suma cada factor <S_t, b_j> a la curva pronosticada.
+
+    Parámetros
+    ----------
+    modelo : FARCanonico
+        Modelo ajustado.
+    n : int, por defecto 3
+        Número de cargas a dibujar; se recorta a `d_`.
+    ax : matplotlib.axes.Axes o None, por defecto None
+        Ejes donde dibujar; None crea una figura nueva.
+
+    Devuelve
+    --------
+    matplotlib.axes.Axes
+        Los ejes dibujados.
+
+    Restricciones
+    -------------
+    - El modelo debe estar ajustado.
+    """
     ax = ax or plt.subplots(figsize=(5, 3.4))[1]
     for j in range(min(n, modelo.d_)):
         ax.plot(modelo.tau, modelo.cargas_[j], c=f"C{j}", lw=1.3, label=f"a_{j + 1}")
