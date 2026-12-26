@@ -15,7 +15,7 @@ Este repositorio reúne el estudio y la aplicación de **modelos bayesianos no p
 | [`model_dpm`](https://github.com/56Juan/bayesian_non_parametrics/tree/model_dpm) | Mezclas de procesos de Dirichlet | Simulados y salarios de empleados | Lista |
 | [`model_ddp`](https://github.com/56Juan/bayesian_non_parametrics/tree/model_ddp) | Procesos de Dirichlet dependientes | Simulados y resistencia del concreto | En desarrollo |
 | [`model_psbp_fd`](https://github.com/56Juan/bayesian_non_parametrics/tree/model_psbp_fd) | Mezcla probit stick-breaking para curvas (tesis) | Simulados y reales | Lista |
-| [`model_times_series_fd`](https://github.com/56Juan/bayesian_non_parametrics/tree/model_times_series_fd) | Modelos clásicos de series funcionales | Demanda eléctrica, BTC y PM2.5 | En desarrollo |
+| [`model_times_series_fd`](https://github.com/56Juan/bayesian_non_parametrics/tree/model_times_series_fd) | Modelos clásicos de series funcionales | Demanda eléctrica, BTC y PM2.5 | Lista |
 | [`cookiecutter-setup`](https://github.com/56Juan/bayesian_non_parametrics/tree/cookiecutter-setup) | Estructura de carpetas y ambientes | No aplica | Sandbox |
 
 ---
