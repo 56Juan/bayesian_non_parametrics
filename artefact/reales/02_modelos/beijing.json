@@ -327,20 +327,57 @@
     "h_val": 1
   },
   "SARIMA": {
-    "orden": [
-      1,
-      0,
-      1
+    "ordenes": [
+      [
+        1,
+        0,
+        0
+      ],
+      [
+        1,
+        0,
+        1
+      ],
+      [
+        2,
+        0,
+        1
+      ],
+      [
+        1,
+        1,
+        1
+      ]
     ],
-    "estacional": [
-      1,
-      0,
-      0,
-      7
+    "estacionales": [
+      [
+        1,
+        0,
+        0,
+        7
+      ],
+      [
+        1,
+        0,
+        1,
+        7
+      ],
+      [
+        0,
+        1,
+        1,
+        7
+      ],
+      [
+        1,
+        1,
+        1,
+        7
+      ]
     ],
+    "k_ordenes": 9,
+    "componentes": "range(1, 13)",
     "operadores": "completo",
-    "componentes": "prediccion",
-    "max_componentes": 8,
     "frac_val": 0.2,
     "pliegues": 1,
     "h_val": 1

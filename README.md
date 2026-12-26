@@ -29,7 +29,7 @@ Se comparan cuatro tipos de modelo. Todos trabajan sobre la curva representada e
 `X_t = μ + Σ_k β_k(τ) (z_{t,k} − z̄_k) + U_t`, con `U_t` un FAR y `z_t` el día de la semana
 
 **SARIMA funcional:**  
-`Φ(B) Φ_s(B^s) (1 − B)^d (1 − B^s)^D (X_t − μ) = Θ(B) Θ_s(B^s) ε_t`, con operadores como coeficientes ([Mestre et al., 2020](https://doi.org/10.1016/j.ijepes.2020.106083); [Zamani et al., 2022](https://doi.org/10.1111/jtsa.12608))
+`Φ(B) Φ_s(B^s) (1 − B)^d (1 − B^s)^D (X_t − μ) = Θ(B) Θ_s(B^s) ε_t`, con operadores como coeficientes ([Mestre et al., 2020](references/ref_1.bib); [Zamani et al., 2022](references/ref_1.bib))
 
 **Persistencia (referencia):**  
 `X̂_{t+1} = X_t`
@@ -74,8 +74,8 @@ model_times_series_fd/
 │
 ├── reports/                   # Gráficos y tablas, una carpeta por notebook
 ├── references/                # Bibliografía (.bib)
-├── R/bases/                   # Bases en R, para validar las de Python
-├── tests/                     # Pruebas del paquete
+├── R/bases/                   # Las mismas bases en R
+├── tests/                     # Pruebas del paquete; datos_r/ guarda las referencias de R
 │
 ├── pyproject.toml             # Configuración del proyecto
 ├── requirements.txt           # Versiones de las dependencias
@@ -92,7 +92,7 @@ pip install -e ".[notebooks,tests]"
 python -m pytest tests -q
 ```
 
-### Aplicación
+## Aplicación
 
 La aplicación real usa tres series, ya limpias en `data/processed/`:
 
@@ -102,9 +102,10 @@ La aplicación real usa tres series, ya limpias en `data/processed/`:
 | `btc` | log del volumen de BTCUSDT cada 5 min | 2023-04-01 a 2026-08-31 | 1.249 × 288 | [Binance](https://www.binance.com) |
 | `beijing` | PM2.5 horario de la estación Wanliu | 2018-01-01 a 2026-12-07 | 3.263 × 24 | [quotsoft.net](https://quotsoft.net/air/) |
 
+**Escala:** Beijing se modela en logaritmo y electricidad en su escala original. BTC ya viene en logaritmo.
+
+**Datos crudos:** no están en git. Sólo hacen falta para rehacer `00_tratamiento_datos`, y se descargan con las funciones de `datos/auxiliar/`. La de electricidad necesita una clave de la API del Coordinador, guardada como `KEY` en un archivo `.env` en la raíz. Los notebooks `01_analisis_datos` y `02_modelos` parten de `data/processed/`.
 
 ## Extra
 
-Este repositorio tiene la finalidad de documentar mi proyecto de tesis. No sigue un formato estándar de documentación, por lo que **no se incluyeron módulos de ETL ni pipelines de validación de datos**.  
-
-Se crea un archivo `__init__.py` para permitir la interacción con otras branches en caso de futuras extensiones.
+La descarga, limpieza e imputación de los datos están en `datos/`, `analisis/` y el notebook `00_tratamiento_datos`.
