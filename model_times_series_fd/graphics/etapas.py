@@ -35,6 +35,7 @@ from __future__ import annotations
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from matplotlib.ticker import MaxNLocator
 
 from ..utils.quadrature import pesos_normalizados
 
@@ -166,6 +167,7 @@ def error_por_K(tabla: pd.DataFrame, columna: str = "error_l2", ax=None):
         ax.plot(t["K"], t[columna], "o-", ms=3, label=base)
     ax.set(xlabel="K (coeficientes por curva)", ylabel=columna, yscale="log",
            title=f"reconstrucción: {columna}")
+    ax.xaxis.set_major_locator(MaxNLocator(nbins=12, integer=True))        # K es entero
     ax.legend(fontsize=8)
     return ax
 

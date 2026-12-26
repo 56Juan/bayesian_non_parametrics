@@ -63,3 +63,16 @@ def test_dominio_y_validaciones():
     with pytest.raises(ValueError):
         BaseBSpline(TAU, 60)
     assert BaseBSpline(TAU, 48).gcv(np.zeros((1, 48))) == float("inf")
+
+
+def test_penalizacion_del_gcv():
+    X = np.random.default_rng(0).normal(size=(30, 48)).cumsum(axis=1)
+    b = BaseBSpline(TAU, 12)
+    e, r = b.error_l2(X) ** 2, 12 / 48
+    assert np.isclose(b.gcv(X), e / (1 - r) ** 2) and np.isclose(b.gcv(X, 0.5), e / (1 - 0.5 * r) ** 2)
+    assert np.isclose(b.gcv(X, 0), e) and b.gcv(X, 4) == float("inf")
+    K = [elegir_K(X, lambda k: BaseBSpline(TAU, k), range(4, 40), g)[0] for g in (1.5, 1, 0.5, 0)]
+    assert K == sorted(K) and K[0] < K[-1] == 39               # menos castigo, más funciones
+    for f in (lambda: b.gcv(X, -1), lambda: elegir_K(X, lambda k: BaseBSpline(TAU, k), [5], -1)):
+        with pytest.raises(ValueError, match="penalizacion"):
+            f()

@@ -195,7 +195,7 @@ class BaseWavelet(Suavizador):
         self.cortes_ = list(np.cumsum([b.shape[0] for b in bloques]))
         K = G if K is None else K
         if K not in self.cortes_:
-            raise ValueError(f"K debe ser uno de {self.cortes_} (truncacion por niveles).")
+            raise ValueError(f"wavelet: K = {K} no sirve; debe ser uno de {[int(k) for k in self.cortes_]}.")
         self.familia, self.nivel, self.T_ = familia, nivel, T
         self.nombre_pywt = FAMILIAS[familia][0]
         self.g, self.h = filtro(familia)

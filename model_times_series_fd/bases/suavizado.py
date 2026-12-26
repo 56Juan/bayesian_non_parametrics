@@ -7,7 +7,7 @@ entrenamiento (`elegir_K`).
 
 Funciones
 ---------
-- `elegir_K(X_ent, fabrica, candidatos)`: elige el K que minimiza el GCV sobre las curvas de
+- `elegir_K(X_ent, fabrica, candidatos, ...)`: elige el K que minimiza el GCV sobre las curvas de
   entrenamiento.
 
 Clases
@@ -17,7 +17,7 @@ Clases
     - `coeficientes(X)`: calcula los coeficientes de cada curva, por mínimos cuadrados ponderados.
     - `evaluar(C)`: reconstruye las curvas en la grilla a partir de sus coeficientes.
     - `suavizar(X)`: proyecta las curvas sobre la base: coeficientes y reconstrucción en un paso.
-    - `gcv(X)`: calcula la validación cruzada generalizada promedio de las curvas.
+    - `gcv(X, ...)`: calcula la validación cruzada generalizada promedio de las curvas.
     - `error_l2(X)`: calcula el error L2 de reconstrucción, agregado sobre las curvas.
 """
 
@@ -179,32 +179,39 @@ class Suavizador:
         """
         return self.evaluar(self.coeficientes(X))
 
-    def gcv(self, X) -> float:
+    def gcv(self, X, penalizacion: float = 1.0) -> float:
         """Validación cruzada generalizada promedio de las curvas.
 
-        Es ||x - Hx||²_w / (1 - K/G)², promediada sobre las curvas; `elegir_K` la minimiza.
+        Es ||x - Hx||²_w / (1 - γK/G)², promediada sobre las curvas, con γ = `penalizacion`;
+        `elegir_K` la minimiza.
 
         Parámetros
         ----------
         X : array-like (n, G) o (G,)
             Curvas con que se evalúa la base.
+        penalizacion : float, por defecto 1.0
+            γ, el castigo a cada función: 1 es el GCV usual, menor que 1 castiga menos y 0 deja sólo
+            el error.
 
         Devuelve
         --------
         float
-            GCV promedio; infinito si K = G (la base interpola).
+            GCV promedio; infinito si K = G (la base interpola) o si γK >= G.
 
         Restricciones
         -------------
         - Sólo debe recibir curvas de entrenamiento: con filas de prueba habría look-ahead.
         - Curvas sin NaN y con G puntos.
+        - `penalizacion` >= 0 (ValueError).
         """
+        if not penalizacion >= 0:
+            raise ValueError("penalizacion debe ser >= 0.")
         X = np.atleast_2d(np.asarray(X, dtype=float))
         G = self.tau.size
-        if self.K >= G:
+        if max(1.0, penalizacion) * self.K >= G:
             return float("inf")
         R = X - self.suavizar(X)
-        return float(np.mean(R**2 @ self.w) / (1 - self.K / G) ** 2)
+        return float(np.mean(R**2 @ self.w) / (1 - penalizacion * self.K / G) ** 2)
 
     def error_l2(self, X) -> float:
         """Error L2 de reconstrucción, agregado sobre las curvas.
@@ -227,7 +234,7 @@ class Suavizador:
         return float(np.sqrt(np.mean((X - self.suavizar(X)) ** 2 @ self.w)))
 
 
-def elegir_K(X_ent, fabrica, candidatos) -> tuple[int, dict]:
+def elegir_K(X_ent, fabrica, candidatos, penalizacion: float = 1.0) -> tuple[int, dict]:
     """K que minimiza el GCV sobre las curvas de entrenamiento.
 
     Parámetros
@@ -238,6 +245,8 @@ def elegir_K(X_ent, fabrica, candidatos) -> tuple[int, dict]:
         `fabrica(K)` devuelve un `Suavizador` con K funciones.
     candidatos : iterable de int
         Valores de K a probar; los inválidos para la base se saltan.
+    penalizacion : float, por defecto 1.0
+        Castigo del GCV a cada función: 1 es el GCV usual; menor que 1 deja entrar más funciones.
 
     Devuelve
     --------
@@ -247,12 +256,15 @@ def elegir_K(X_ent, fabrica, candidatos) -> tuple[int, dict]:
     Restricciones
     -------------
     - Sólo debe recibir curvas de entrenamiento: con filas de prueba habría look-ahead.
-    - ValueError si ningún candidato es válido. Sólo se saltan los que dan ValueError.
+    - ValueError si ningún candidato es válido o si `penalizacion` < 0. Sólo se saltan los que dan
+      ValueError.
     """
+    if not penalizacion >= 0:
+        raise ValueError("penalizacion debe ser >= 0.")
     tabla = {}
     for K in candidatos:
         try:
-            tabla[K] = fabrica(K).gcv(X_ent)
+            tabla[K] = fabrica(K).gcv(X_ent, penalizacion)
         except ValueError:
             continue
     if not tabla:

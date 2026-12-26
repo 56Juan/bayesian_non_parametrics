@@ -75,7 +75,8 @@ def test_rodante(X):
 
 def test_etapas_de_evaluacion(X, ev):
     etapas.curvas_y_nivel(X, DOM.tau, U, I)
-    etapas.error_por_K(comparar_bases(X[:I], DOM, (3, 5), bases=("fourier", "bspline")))
+    ax = etapas.error_por_K(comparar_bases(X[:I], DOM, (3, 5), bases=("fourier", "bspline")))
+    assert all(float(k).is_integer() for k in ax.get_xticks())                 # K es entero
     etapas.nucleo(FARBosq(DOM, [1], 2).ajustar(X[:I]), ponderar=True)
     etapas.metricas_por_horizonte(ev)
     pred = ev["pronosticos"][("bosq", 1, "puntual")][0]

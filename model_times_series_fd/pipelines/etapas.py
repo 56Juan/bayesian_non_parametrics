@@ -281,13 +281,14 @@ def construir_base(base: str, tau, K: int, pesos_tau=None, **opciones):
         return BaseWavelet(dom, familia, opciones.get("nivel", nivel_wavelet(G)), K=K)
     if base == "tramos":
         if K < 1 or G % K:
-            raise ValueError(f"K = {K} debe dividir a G = {G}.")
+            raise ValueError(f"tramos: K = {K} no sirve; debe ser uno de "
+                             f"{[k for k in range(1, G + 1) if G % k == 0]}.")
         return BaseTramos(dom, G // K)
     raise ValueError(f"base debe ser una de {BASES}; recibido {base!r}.")
 
 
 def comparar_bases(X_ent, tau, Ks, bases=BASES, X_eval=None, pesos_tau=None,
-                   opciones: dict | None = None) -> pd.DataFrame:
+                   opciones: dict | None = None, penalizacion: float = 1.0) -> pd.DataFrame:
     """Error de reconstrucción según la base y K, más el GCV.
 
     El GCV sale de `X_ent`; el error se mide en `X_eval`.
@@ -308,6 +309,8 @@ def comparar_bases(X_ent, tau, Ks, bases=BASES, X_eval=None, pesos_tau=None,
         Ponderación no negativa de las regiones de τ; None es uniforme.
     opciones : dict o None, por defecto None
         {base: opciones de `construir_base`}.
+    penalizacion : float, por defecto 1.0
+        Castigo del GCV a cada función: 1 es el GCV usual; menor que 1 deja entrar más funciones.
 
     Devuelve
     --------
@@ -336,13 +339,14 @@ def comparar_bases(X_ent, tau, Ks, bases=BASES, X_eval=None, pesos_tau=None,
             fila = {"base": base, "K": int(K),
                     "error_l2": float(np.sqrt(np.mean(R**2 @ dom.w))),
                     "error_linf_medio": float(R.max(axis=1).mean()),
-                    "error_linf_max": float(R.max()), "gcv": b.gcv(X_ent)}
+                    "error_linf_max": float(R.max()), "gcv": b.gcv(X_ent, penalizacion)}
             filas.append(fila)
     return pd.DataFrame(filas)
 
 
 def representar(X, tau, i_ini: int, base: str | None = "bspline", K: int | None = None,
-                candidatos=None, pesos_tau=None, opciones: dict | None = None):
+                candidatos=None, pesos_tau=None, opciones: dict | None = None,
+                penalizacion: float = 1.0):
     """Representa las curvas en una base, con K fijo o elegido por GCV.
 
     Cada curva se proyecta con sus propios puntos; K sale sólo de las filas < i_ini.
@@ -365,6 +369,8 @@ def representar(X, tau, i_ini: int, base: str | None = "bspline", K: int | None 
         Ponderación no negativa de las regiones de τ; None es uniforme.
     opciones : dict o None, por defecto None
         Opciones de `construir_base` para esa base.
+    penalizacion : float, por defecto 1.0
+        Castigo del GCV a cada función: 1 es el GCV usual; menor que 1 deja entrar más funciones.
 
     Devuelve
     --------
@@ -387,7 +393,8 @@ def representar(X, tau, i_ini: int, base: str | None = "bspline", K: int | None 
     opciones = opciones or {}
     if K is None:
         candidatos = range(1, G // 2 + 1) if candidatos is None else candidatos
-        K, tabla = elegir_K(X_ent, lambda k: construir_base(base, dom, k, **opciones), candidatos)
+        K, tabla = elegir_K(X_ent, lambda k: construir_base(base, dom, k, **opciones), candidatos,
+                            penalizacion)
     b = construir_base(base, dom, int(K), **opciones)
     return b.suavizar(X), {"base": base, "opciones": opciones, "K": int(K), "criterio": tabla,
                            "error_l2_entrenamiento": b.error_l2(X_ent), "suavizador": b}
