@@ -36,7 +36,7 @@ Se comparan cuatro tipos de modelo. Todos trabajan sobre la curva representada e
 
 ## Evaluación
 
-- **Partición**: 80 % entrenamiento y 20 % prueba (provisional). Las bases, los componentes y los órdenes se eligen sólo con el entrenamiento.
+- **Partición**: 80 % entrenamiento y 20 % prueba. Las bases, los componentes y los órdenes se eligen sólo con el entrenamiento.
 - **Pronóstico**: iterado; a varios días, cada paso usa el pronóstico anterior.
 - **Reajuste**: durante la prueba los modelos se vuelven a estimar cada 30 días, sin elegir de nuevo los hiperparámetros.
 - **Métricas**: 4 de error y 6 de intervalos de predicción, más la prueba de Diebold–Mariano para comparar modelos.
