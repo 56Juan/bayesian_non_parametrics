@@ -87,4 +87,4 @@ model_dpm/
 
 ## Extra
 
-No sigue un formato estándar de documentación, por lo que **no se incluyeron módulos de ETL ni pipelines de validación de datos**.
+**No se incluyeron módulos de ETL ni pipelines de validación de datos**.
