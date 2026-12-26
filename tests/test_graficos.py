@@ -89,6 +89,16 @@ def test_etapas_de_evaluacion(X, ev):
     assert dibuja(etapas.perdida_acumulada(ev, "bosq", ["ko"], U), np.cumsum(P[("bosq", 1)] - P[("ko", 1)]))
 
 
+def test_serie_funcional(X):
+    Xs = X + 1
+    ax = etapas.serie_funcional(X, Xs, DOM.tau, U, desde="2024-01-05", dias=3)
+    assert dibuja(ax[0], X[4]) and dibuja(ax[0], Xs[6]) and not dibuja(ax[0], X[7])
+    curvas = ax[1].collections[0].get_segments()
+    assert np.allclose(sorted(c[0, 1] for c in curvas), sorted(Xs[:, 0]))
+    with pytest.raises(ValueError):
+        etapas.serie_funcional(X, Xs, DOM.tau, U, desde="2030-01-01")
+
+
 def test_diagnostico_de_los_far(X):
     m = FARBosq(DOM, [1], max_componentes=5).ajustar(X[:I])
     err = m.seleccion_.errores

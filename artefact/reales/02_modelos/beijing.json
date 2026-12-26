@@ -1,0 +1,66 @@
+{
+  "transformacion": "log",
+  "corte": 0.8,
+  "penalizacion": 0.925,
+  "bases": {
+    "splinet": 9,
+    "fourier": 11,
+    "wavelet": 12,
+    "tramos": 12
+  },
+  "persistencia": {
+    "estacion": 1
+  },
+  "FAR": {
+    "rezagos": 1,
+    "componentes": "prediccion",
+    "max_componentes": 24,
+    "frac_val": 0.2,
+    "pliegues": 1,
+    "h_val": 1
+  },
+  "FAR rezagos": {
+    "rezagos": [
+      1,
+      7
+    ],
+    "componentes": "prediccion",
+    "max_componentes": 24,
+    "frac_val": 0.2,
+    "pliegues": 1,
+    "h_val": 1
+  },
+  "FARX": {
+    "variables": [
+      "dia"
+    ],
+    "rezagos": [
+      1,
+      7
+    ],
+    "componentes": "prediccion",
+    "max_componentes": 24,
+    "frac_val": 0.2,
+    "pliegues": 1,
+    "h_val": 1
+  },
+  "SARIMA": {
+    "orden": [
+      1,
+      0,
+      1
+    ],
+    "estacional": [
+      1,
+      0,
+      0,
+      7
+    ],
+    "operadores": "completo",
+    "componentes": "prediccion",
+    "max_componentes": 8,
+    "frac_val": 0.2,
+    "pliegues": 1,
+    "h_val": 1
+  }
+}

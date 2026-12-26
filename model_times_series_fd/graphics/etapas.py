@@ -15,6 +15,8 @@ Funciones
   conjunto de errores.
 - `reconstruccion_dias(X, Xs, tau, unidades, i_ini, ...)`: dibuja la reconstrucción de tres días de
   prueba: error mediano, el peor y uno imputado.
+- `serie_funcional(X, Xs, tau, unidades, ...)`: dibuja la serie como curvas: días seguidos y todas
+  las curvas juntas, coloreadas por fecha.
 - `coeficientes_en_tiempo(C, unidades, i_ini, ...)`: dibuja el mapa de calor día × coeficiente,
   estandarizado con el entrenamiento.
 - `residuos_por_tau(R, tau, ...)`: dibuja la desviación estándar y la autocorrelación de los
@@ -35,12 +37,14 @@ from __future__ import annotations
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from matplotlib.collections import LineCollection
+from matplotlib.dates import ConciseDateFormatter, DateFormatter, YearLocator, date2num
 from matplotlib.ticker import MaxNLocator
 
 from ..utils.quadrature import pesos_normalizados
 
 __all__ = ["curvas_y_nivel", "perfil_semanal", "error_por_K", "funciones_base",
-           "reconstruccion_dias", "error_por_tau", "coeficientes_en_tiempo", "residuos_por_tau",
+           "reconstruccion_dias", "serie_funcional", "error_por_tau", "coeficientes_en_tiempo", "residuos_por_tau",
            "nucleo", "metricas_por_horizonte", "pronostico_en_secuencia", "metrica_en_ventanas",
            "perdida_acumulada"]
 
@@ -300,6 +304,66 @@ def reconstruccion_dias(X, Xs, tau, unidades, i_ini: int, incompleto=None, axes=
         ax.plot(tau, Xs[i_ini + j], c="C3", lw=1.6, label="representación")
         ax.set(xlabel="τ", title=f"{nom}: {u[i_ini + j]:%Y-%m-%d}, L2 = {e[j]:.3g}")
         ax.legend(fontsize=8)
+    return axes
+
+
+def serie_funcional(X, Xs, tau, unidades, desde=0, dias: int = 7, axes=None):
+    """La serie como dato funcional: una curva por día.
+
+    Izquierda: días seguidos en el tiempo, con los datos (puntos) y la curva de cada día (línea).
+    Derecha: todas las curvas sobre el mismo día, coloreadas por fecha.
+
+    Parámetros
+    ----------
+    X : array-like (T, G)
+        Datos observados en orden temporal, un día por fila.
+    Xs : array-like (T, G)
+        Las mismas curvas, representadas en la base.
+    tau : array-like (G,)
+        Grilla de τ para el eje.
+    unidades : array-like de fechas (T,)
+        Fecha de cada fila de X.
+    desde : int o fecha, por defecto 0
+        Primer día del panel izquierdo: su posición, o la fecha.
+    dias : int, por defecto 7
+        Días del panel izquierdo.
+    axes : arreglo de 2 Axes o None, por defecto None
+        Ejes donde dibujar; None crea una figura nueva.
+
+    Devuelve
+    --------
+    arreglo de matplotlib.axes.Axes
+        Los ejes dibujados.
+
+    Restricciones
+    -------------
+    - `desde` debe caer dentro de las fechas (ValueError).
+    - X y Xs deben tener la misma forma.
+    """
+    X, Xs, u = np.asarray(X, float), np.asarray(Xs, float), pd.DatetimeIndex(unidades)
+    a = int(desde) if isinstance(desde, (int, np.integer)) else int(u.searchsorted(pd.Timestamp(desde)))
+    if not 0 <= a < len(u):
+        raise ValueError(f"desde = {desde} está fuera de {u[0]:%Y-%m-%d} .. {u[-1]:%Y-%m-%d}.")
+    axes = axes if axes is not None else plt.subplots(1, 2, figsize=(14, 3.8), width_ratios=(2, 1),
+                                                      layout="constrained")[1]
+    G = X.shape[1]
+    paso = pd.to_timedelta(np.arange(G) / G, unit="D")
+    for j in range(a, min(a + dias, len(u))):
+        axes[0].axvline(u[j], c="0.85", lw=0.8)
+        axes[0].plot(u[j] + paso, X[j], ".", c="k", ms=4 if G < 100 else 1.5,
+                     label="datos" if j == a else None)
+        axes[0].plot(u[j] + paso, Xs[j], c="C3", lw=1.6, label="curva de cada día" if j == a else None)
+    axes[0].xaxis.set_major_formatter(ConciseDateFormatter(axes[0].xaxis.get_major_locator()))
+    axes[0].set_title("días seguidos: una curva por día")
+    axes[0].legend(fontsize=8)
+    orden = np.random.default_rng(0).permutation(len(Xs))      # al azar: ninguna época tapa a otra
+    lineas = LineCollection([np.column_stack([tau, x]) for x in Xs[orden]], array=date2num(u[orden]),
+                            cmap="viridis", lw=0.4, alpha=0.5)
+    axes[1].add_collection(lineas)
+    axes[1].autoscale()
+    axes[1].set(xlabel="τ", title=f"las {len(Xs)} curvas juntas, por fecha")
+    barra = axes[1].figure.colorbar(lineas, ax=axes[1], ticks=YearLocator(), format=DateFormatter("%Y"))
+    barra.solids.set_alpha(1)
     return axes
 
 

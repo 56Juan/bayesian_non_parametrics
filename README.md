@@ -48,8 +48,8 @@ Z = exogenas_calendario(c.unidades, ("dia",))       # día de la semana, en 0/1
 modelos = {
     "persistencia": Ingenuo(dom, 1).ajustar(X[:n]),
     "FAR": FARBosq(dom, 1).ajustar(X[:n]),
-    "FAR rezagos": FARBosq(dom, [1, 7]).ajustar(X[:n]),
-    "FARX": FARBosq(dom, [1, 7]).ajustar(X[:n], exogenas=Z[:n]),
+    "FAR rezagos": FARBosq(dom, 7).ajustar(X[:n]),              # rezagos 1 a 7
+    "FARX": FARBosq(dom, 7).ajustar(X[:n], exogenas=Z[:n]),
     "SARIMA": SARIMAFuncional(dom, (1, 0, 1), (0, 1, 1, 7)).ajustar(X[:n]),
 }
 ev = evaluar_modelos(modelos, X, n, dom, horizontes=(1, 7), exogenas=Z)
