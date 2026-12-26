@@ -1,16 +1,22 @@
 """Evaluar contra la serie observada, comparar entre bases y volver a la escala original."""
+from types import SimpleNamespace
+
 import numpy as np
 import pandas as pd
 import pytest
 
-from model_times_series_fd.fit.metricas import picp, rmse_f
+from model_times_series_fd.analisis import exogenas_calendario
+from model_times_series_fd.fit.metricas import evaluar, picp, picp_simultaneo, rmse_f
 from model_times_series_fd.fit.pruebas import diebold_mariano
 from model_times_series_fd.models.far.far_bosq import FARBosq
 from model_times_series_fd.models.far.far_ko import FactoresPredictivos
 from model_times_series_fd.models.persistencia import Ingenuo
-from model_times_series_fd.pipelines.etapas import (evaluar_en_original, evaluar_modelos,
-                                                    filtrar_dias, pruebas_dm, representar,
-                                                    resumen_por_horizonte, separar_errores, unir_bases)
+from model_times_series_fd.models.sarima_funcional import SARIMAFuncional
+from model_times_series_fd.pipelines.etapas import (describir_modelo, evaluar_en_original,
+                                                    evaluar_modelos, filtrar_dias,
+                                                    mejores_por_validacion, pruebas_dm, representar,
+                                                    resumen_por_horizonte, separar_errores,
+                                                    tabla_metricas, unir_bases)
 from model_times_series_fd.utils.quadrature import Dominio
 
 G, T, I = 24, 160, 110
@@ -70,6 +76,52 @@ def test_unir_bases_compara_contra_la_misma_serie(evs):
     otra = {**e["fourier"], "obs_observado": e["fourier"]["obs_observado"] + 1}
     with pytest.raises(ValueError, match="comparten"):
         unir_bases({"a": e["bspline"], "b": otra}, DOM)
+
+
+def test_tabla_metricas_separa_base_y_modelo(evs):
+    Y, e = evs
+    t = tabla_metricas(e, DOM, nivel=0.9)
+    f = t.loc[(2, "bosq", "fourier")]
+    p, li, ls = e["fourier"]["pronosticos"][("bosq", 2, "puntual")]
+    ref = e["bspline"]["pronosticos"][("persistencia", 2, "puntual")][0]
+    assert len(t) == 2 * 3 * 2
+    assert np.allclose(t["error_total"] ** 2, t["error_base"] ** 2 + t["error_modelo"] ** 2)
+    assert np.isclose(f["relativo"], rmse_f(Y[I:], p, DOM) / rmse_f(Y[I:], ref, DOM))
+    assert np.isclose(f["picp"], picp(e["fourier"]["obs"], li, ls))
+    assert np.isclose(f["picp_observado"], picp(Y[I:], li, ls))
+    o = evaluar(Y[I:], p, DOM, li, ls, 0.9)
+    for m in ("linf_medio", "linf_max", "mpiw", "winkler", "winkler_max_medio", "winkler_max_glob"):
+        assert np.isclose(f[m], o[m]), m
+    _, li, ls = e["fourier"]["pronosticos"][("bosq", 2, "simultaneo")]
+    assert np.isclose(f["picp_simultaneo"], picp_simultaneo(e["fourier"]["obs"], li, ls))
+
+
+def test_describir_modelo():
+    X = np.random.default_rng(0).normal(size=(T, G)).cumsum(1)
+    Z = exogenas_calendario(pd.date_range("2024-01-01", periods=T), ("dia",))
+    d = lambda m, *a, **k: describir_modelo(m.ajustar(X, **k), *a)
+    assert d(FARBosq(DOM, [1, 2, 3], 2), "fourier", 5, exogenas=Z) == (
+        "FARX de Bosq, rezagos 1 a 3, con día de la semana, 2 componentes, base Fourier (K = 5)")
+    assert d(FactoresPredictivos(DOM, 1, 1e-2, [1])) == "FAR KO (Kargin-Onatski), rezago 1, 1 componente"
+    assert d(FARBosq(DOM, [1, 7], 2)).startswith("FAR de Bosq, rezagos 1, 7,")
+    assert d(SARIMAFuncional(DOM, (1, 0, 0), (1, 0, 0, 7), 2)) == (
+        "SARIMA funcional (1, 0, 0)(1, 0, 0)[7], operadores completos, 2 componentes")
+    assert d(Ingenuo(DOM), "tramos", 4) == "Persistencia, repite el día anterior, base tramos (K = 4)"
+
+
+def test_mejores_por_validacion_suma_el_error_de_la_base():
+    rng = np.random.default_rng(0)
+    Y = rng.normal(size=(T, G)).cumsum(1)
+    rep = {"a": Y + 0.5, "b": Y.copy()}
+    val = {"frac_val": 0.2, "pliegues": 1, "h_val": 1}
+    m = lambda e, v=val: SimpleNamespace(seleccion_=SimpleNamespace(rmse_val=e, validacion=v))
+    ms = {"a": {"x": m(1.0), "y": m(3.0)}, "b": {"x": m(1.05), "y": m(2.0)}}
+    r = mejores_por_validacion(ms, rep, Y, I, DOM, {"g": ("x", "no está"), "k": ("y",)})
+    assert list(r["nombre"]) == ["x|b", "y|b"]             # x|a gana sólo si se ignora la base
+    assert np.allclose(r["val_total"], [1.05, 2.0])
+    ms["a"]["x"] = m(1.0, {**val, "h_val": 3})
+    with pytest.raises(ValueError, match="misma validación"):
+        mejores_por_validacion(ms, rep, Y, I, DOM, {"g": ("x",)})
 
 
 def test_separar_errores(evs):

@@ -218,3 +218,6 @@ ref_pairs.bib
 
 # Datos crudos pesados
 data/raw/*/
+
+# Modelos ajustados: pesados y se regeneran con los notebooks
+artefact/reales/**/*.pkl

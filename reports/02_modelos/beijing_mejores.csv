@@ -1,0 +1,5 @@
+grupo,especificacion,modelo,base,val_base,val_modelo,val_total,prueba_h1,prueba_h3,prueba_h7
+clásico,"FAR de Bosq, rezagos 1 a 7, 9 componentes, base splinets (K = 9)",FAR rezagos,splinet,0.11477405533469456,0.8188668023541729,0.8268711651616106,0.833619503250435,1.0465355688962346,1.0543201755481522
+KO,"FAR KO (Kargin-Onatski), rezagos 1 a 7, 2 componentes, base splinets (K = 9)",FAR rezagos KO,splinet,0.11477405533469456,0.816871710549702,0.8248954329333917,0.8324346967358672,1.0436544104281038,1.0530141386165757
+CCA,"FAR CCA (correlación canónica), rezagos 1 a 7, 9 componentes, base splinets (K = 9)",FAR rezagos CCA,splinet,0.11477405533469456,0.818870725409777,0.82687505024103,0.8336669008961185,1.046476210465158,1.054285227789392
+SARIMA,"SARIMA funcional (1, 0, 1)(1, 0, 0)[7], operadores completos, 8 componentes, base splinets (K = 9)",SARIMA,splinet,0.11477405533469456,0.8302500963802807,0.8381457548168081,0.8405838179017436,1.0488294971895977,1.0518603754544897

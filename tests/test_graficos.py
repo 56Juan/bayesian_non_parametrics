@@ -99,6 +99,35 @@ def test_serie_funcional(X):
         etapas.serie_funcional(X, Xs, DOM.tau, U, desde="2030-01-01")
 
 
+def test_mapa_y_reparto_del_error():
+    filas = pd.MultiIndex.from_product([(1, 7), ("persistencia", "FAR", "FAR KO"), ("splinet", "tramos")],
+                                       names=["h", "modelo", "base"])
+    t = pd.DataFrame({"relativo": [1, 1, 0.5, 0.6, 2.0, 0.7] * 2, "pct_base": 25.0,
+                      "picp": [0.95, 0.9, 0.8, 0.94, 0.99, 0.7] * 2}, filas)
+    orden = {"persistencia": {"": "persistencia"}, "FAR": {"clásico": "FAR", "KO": "FAR KO"}}
+    for metrica, mejor in (("relativo", "0.5000"), ("picp", "0.9500")):
+        ax = etapas.mapa_metricas(t, orden, metrica, *((1.0, 0.5) if metrica == "relativo" else (0.95, 0.1, False)))
+        assert len(ax) == 2 and [e.get_text() for e in ax[0].get_yticklabels()] == ["", "clásico", "KO"]
+        assert [x.get_text() for x in ax[0].texts if x.get_fontweight() == "bold"
+                and x.get_text() not in orden] == [mejor]
+    sin = {"FAR": orden["FAR"]}                            # los intervalos van sin la persistencia
+    for a, primero in (("mejor", "1.00"), ("persistencia", "0.50")):
+        ax = etapas.mapa_metricas(t, sin, "relativo", relativo_a=a, decimales=2)
+        assert ax[0].texts[0].get_text() == primero
+    ax = etapas.error_base_y_modelo(t, orden, 1, limite=1.2)
+    anchos = [b.get_width() for b in ax[0].patches]
+    assert np.allclose(anchos, [0.25, 0.0625, 1.0, 0.75, 0.1875, 3.0])
+    assert "llega a 4.0" in ax[0].texts[2].get_text()
+
+
+def test_error_en_el_tiempo():
+    fechas = pd.date_range("2024-01-01", periods=70)
+    ev = {"i_ini": 10, "perdidas": {("a", 1): np.arange(60.0)}}
+    y = etapas.error_en_el_tiempo(ev, ["a"], fechas).lines[0].get_ydata()
+    assert np.allclose(y, [np.sqrt(np.arange(21).mean()), np.sqrt(np.arange(21, 50).mean()),
+                           np.sqrt(np.arange(50, 60).mean())])
+
+
 def test_diagnostico_de_los_far(X):
     m = FARBosq(DOM, [1], max_componentes=5).ajustar(X[:I])
     err = m.seleccion_.errores

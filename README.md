@@ -137,8 +137,8 @@ model_times_series_fd/
 └── utils/       integración numérica (Dominio)
 ```
 
-Además: `R/bases/` (bases en R, para validar las de Python), `reports/00_bases/` (esa comparación),
-`references/` (bibliografía) y `tests/`.
+Además: `R/bases/` (bases en R, para validar las de Python), `references/` (bibliografía) y
+`tests/`. El informe de esa comparación está en el commit `4f2c3f10` (`reports/00_bases/`).
 
 ---
 

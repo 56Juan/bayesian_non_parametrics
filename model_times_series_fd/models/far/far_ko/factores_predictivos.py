@@ -159,13 +159,17 @@ class FactoresPredictivos(FARGrilla):
         """
         if self.estimador == "rrr_ridge":
             return self._rrr()
-        Gam, F = self._momentos()
-        dim = Gam.shape[0]
-        alpha = self.alpha * np.trace(Gam) / dim if self.escala_alpha == "traza" else self.alpha
-        R = raiz_inversa(Gam + alpha * np.eye(dim))
-        _, s, Xt = np.linalg.svd(F @ R, full_matrices=False)
-        k = min(self.k, self._rango(F))
-        Bk = fijar_signo(R @ Xt[:k].T)                  # b_j = Gamma_alpha^{-1/2} x_j
+        Gam, F = self._recordar(("momentos",), self._momentos)
+
+        def direcciones():
+            dim = Gam.shape[0]
+            alpha = self.alpha * (np.trace(Gam) / dim if self.escala_alpha == "traza" else 1.0)
+            R = raiz_inversa(Gam + alpha * np.eye(dim))
+            _, s, Xt = np.linalg.svd(F @ R, full_matrices=False)
+            return R @ Xt.T, s, self._rango(F)          # b_j = Gamma_alpha^{-1/2} x_j
+
+        B, s, rango = self._recordar((self.alpha,), direcciones)
+        Bk = fijar_signo(B[:, :min(self.k, rango)])
         Ak = F @ Bk                                     # a_j = F b_j
         self._guardar(Bk, Ak, s**2)
         return Bk @ Ak.T
@@ -326,10 +330,16 @@ def seleccionar_factores(X, tau, ks=(1, 2, 3), alphas=(1e-3, 1e-2, 1e-1, 1.0), r
       `ks`.
     - El costo crece con el número de combinaciones y de pliegues.
     """
-    dom = como_dominio(tau, pesos_tau)
+    dom, memoria = como_dominio(tau, pesos_tau), {}
+
+    def construir(c):
+        modelo = FactoresPredictivos(dom, c[0], c[1], rezagos, estimador=estimador,
+                                     escala_alpha=escala_alpha)
+        modelo._memoria = memoria                       # lo que no depende de k se calcula una vez
+        return modelo
+
     (k, a), sel = seleccionar_por_validacion(
-        X, dom, lambda c: FactoresPredictivos(dom, c[0], c[1], rezagos, estimador=estimador,
-                                              escala_alpha=escala_alpha),
+        X, dom, construir,
         itertools.product(ks, alphas), "prediccion", ("k", "alpha"), frac_val, pliegues, h_val,
         pliegue, exogenas)
     return ({"k": k, "alpha": a, "rezagos": rezagos, "estimador": estimador,

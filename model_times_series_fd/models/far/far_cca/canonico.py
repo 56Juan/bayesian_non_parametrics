@@ -192,16 +192,20 @@ class FARCanonico(FARGrilla):
         - Requiere las coordenadas que deja `ajustar`.
         - k se recorta al rango numérico de F.
         """
-        Gam, F = self._momentos()
-        Z = self._Z
-        Gy = Z.T @ Z / Z.shape[0]
-        lam = self.suavidad * (np.trace(Gy) / np.trace(self.P_)
-                               if self.escala_suavidad == "traza" else 1.0)
-        Ry = raiz_inversa(Gy + lam * self.P_)
-        Rs = raiz_inversa(Gam + lam * np.kron(np.eye(len(self.rezagos_)), self.P_))
-        _, r, Xt = np.linalg.svd(Ry @ F @ Rs, full_matrices=False)
-        k = min(self.k, self._rango(F))
-        Bk = fijar_signo(Rs @ Xt[:k].T)                         # pesos canonicos b_j
+        Gam, F = self._recordar(("momentos",), self._momentos)
+
+        def direcciones():
+            Z = self._Z
+            Gy = Z.T @ Z / Z.shape[0]
+            lam = self.suavidad * (np.trace(Gy) / np.trace(self.P_)
+                                   if self.escala_suavidad == "traza" else 1.0)
+            Ry = raiz_inversa(Gy + lam * self.P_)
+            Rs = raiz_inversa(Gam + lam * np.kron(np.eye(len(self.rezagos_)), self.P_))
+            _, r, Xt = np.linalg.svd(Ry @ F @ Rs, full_matrices=False)
+            return Rs @ Xt.T, r, self._rango(F), lam            # pesos canonicos b_j
+
+        B, r, rango, lam = self._recordar((self.suavidad,), direcciones)
+        Bk = fijar_signo(B[:, :min(self.k, rango)])
         Ak = F @ Bk @ np.linalg.pinv(Bk.T @ Gam @ Bk, hermitian=True)
         self.suavidad_efectiva_ = float(lam)
         self._guardar(Bk, Ak, r**2)
@@ -312,9 +316,15 @@ def seleccionar_canonico(X, tau, ks=(1, 2, 3), suavidades=(1e-4, 1e-2, 1.0, 1e2,
       `ks`.
     - El costo crece con el número de combinaciones y de pliegues.
     """
-    dom = como_dominio(tau, pesos_tau)
+    dom, memoria = como_dominio(tau, pesos_tau), {}
+
+    def construir(c):
+        modelo = FARCanonico(dom, c[0], c[1], rezagos, escala_suavidad=escala_suavidad)
+        modelo._memoria = memoria                       # lo que no depende de k se calcula una vez
+        return modelo
+
     (k, lam), sel = seleccionar_por_validacion(
-        X, dom, lambda c: FARCanonico(dom, c[0], c[1], rezagos, escala_suavidad=escala_suavidad),
+        X, dom, construir,
         itertools.product(ks, suavidades), "prediccion", ("k", "suavidad"), frac_val, pliegues,
         h_val, pliegue, exogenas)
     return ({"k": k, "suavidad": lam, "rezagos": rezagos, "escala_suavidad": escala_suavidad},

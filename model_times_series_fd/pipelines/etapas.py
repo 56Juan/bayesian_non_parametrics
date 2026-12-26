@@ -33,6 +33,11 @@ Funciones
 - `resumen_por_horizonte(ev, ...)`: tabula las métricas por (h, modelo), con algunas relativas a
   una referencia.
 - `pruebas_dm(ev, modelo, ...)`: aplica Diebold-Mariano a un modelo contra cada rival, por h.
+- `tabla_metricas(evs, tau, ...)`: tabula todos los modelos en todas las bases, con el error
+  separado en base y modelo.
+- `mejores_por_validacion(modelos, representadas, observado, n, tau, grupos)`: elige el mejor modelo
+  y base de cada grupo sólo con el entrenamiento.
+- `describir_modelo(modelo, base, K)`: escribe la especificación de un modelo ajustado.
 - `elegir_principales(seleccion, ...)`: elige el modelo principal, por familia y global, según la
   validación.
 - `filtrar_dias(ev, conservar, tau, ...)`: recorta una evaluación a los días que se quieren
@@ -62,18 +67,22 @@ from ..bases.tramos import BaseTramos
 from ..bases.wavelets import BaseWavelet
 from ..bases.suavizado import elegir_K
 from ..analisis.transformaciones import a_escala_original
-from ..fit.metricas import descomponer_rmse, evaluar, evaluar_separado, evaluar_ventanas
+from ..fit.metricas import descomponer_rmse, evaluar, evaluar_separado, evaluar_ventanas, rmse_f
 from ..fit.pruebas import diebold_mariano, ljung_box
+from ..models.far.comun.validacion import bloques_de_validacion
 from ..utils.quadrature import como_dominio
 from .pronostico import pronostico_modelo
 
 __all__ = ["CorreccionSemanal", "guardar_configuracion", "guardar_modelos", "guardar_pronosticos", "nivel_wavelet", "construir_base", "comparar_bases",
            "representar", "media_semanal", "estacionalidad_semanal", "evaluar_modelos", "evaluar_pronosticos", "unir_evaluaciones",
            "unir_bases", "separar_errores", "evaluar_en_original",
-           "resumen_por_horizonte", "pruebas_dm", "elegir_principales",
+           "resumen_por_horizonte", "pruebas_dm", "tabla_metricas", "mejores_por_validacion",
+           "describir_modelo", "elegir_principales",
            "filtrar_dias", "ljung_box_residuos"]
 
 BASES = ("bspline", "fourier", "splinet", "wavelet", "tramos")
+NOMBRES_BASES = {"bspline": "B-splines", "fourier": "Fourier", "splinet": "splinets", "wavelet": "wavelets"}
+DIAS_EXOGENAS = ("martes", "miercoles", "jueves", "viernes", "sabado", "domingo")
 
 
 # ---------------------------------------------------------------- 1. parámetros
@@ -133,13 +142,13 @@ def guardar_configuracion(cfg: dict, ruta) -> Path:
     return ruta
 
 
-def guardar_modelos(modelos: dict, ruta) -> Path:
-    """Guarda los modelos ajustados en un archivo pickle.
+def guardar_modelos(modelos, ruta) -> Path:
+    """Guarda uno o varios modelos ajustados en un archivo pickle.
 
     Parámetros
     ----------
-    modelos : dict
-        {etiqueta: modelo ajustado}.
+    modelos : ModeloFAR o dict
+        Un modelo ajustado, o {etiqueta: modelo ajustado}.
     ruta : str o Path
         Archivo de salida.
 
@@ -963,6 +972,172 @@ def pruebas_dm(ev: dict, modelo: str, rivales=None, nucleo: str = "uniforme",
             filas.append({"modelo": modelo, "h": h, "rival": riv, "n": L.size, "dm": est,
                           "p_valor": p, "perdida_rel": float(L.mean() / L2.mean() - 1)})
     return pd.DataFrame(filas)
+
+
+def tabla_metricas(evs: dict, tau, referencia: str = "persistencia", nivel: float = 0.95,
+                   banda: str = "puntual", pesos_tau=None) -> pd.DataFrame:
+    """Métricas de todos los modelos en todas las bases, con el error separado en base y modelo.
+
+    El error total es contra la serie observada, igual para todas las bases. Se reparte en el de la
+    base (observada contra representada) y el del modelo (representada contra pronóstico).
+
+    Parámetros
+    ----------
+    evs : dict[str, dict]
+        {base: evaluación}, todas hechas con `observado`.
+    tau : array-like (G,) o Dominio
+        Grilla de τ, o el `Dominio` que ya trae su ponderación.
+    referencia : str, por defecto "persistencia"
+        Modelo por el que se divide el error total, con la primera base.
+    nivel : float, por defecto 0.95
+        Cobertura nominal de la banda, en (0, 1).
+    banda : {"puntual", "simultaneo"}, por defecto 'puntual'
+        Tipo de banda.
+    pesos_tau : array-like (G,) o None, por defecto None
+        Ponderación no negativa de las regiones de τ; None es uniforme.
+
+    Devuelve
+    --------
+    pd.DataFrame
+        Índice (h, modelo, base); columnas error_base, error_modelo y error_total (RMSE_F), pct_base
+        (% del error cuadrático total que es de la base), relativo (error_total sobre el de la
+        referencia); contra la observada, mae, linf_medio y linf_max; picp (contra la representada),
+        picp_observado, picp_simultaneo (días enteros de la curva representada dentro de la banda
+        simultánea; NaN si no se evaluó), mpiw y, contra la observada, los tres Winkler.
+
+    Restricciones
+    -------------
+    - ValueError si alguna evaluación no trae la serie observada.
+    - Los errores no se suman; sus cuadrados sí: total² = base² + modelo², si la base proyecta con
+      los pesos de la métrica (ver `descomponer_rmse`).
+    """
+    partes = []
+    for base, ev in evs.items():
+        s = separar_errores(ev, tau, banda, nivel, pesos_tau)
+        e, c = s.xs("rmse_f", level="metrica"), s.xs("picp", level="metrica")
+        q = ev["tabla"]
+        simultanea = q[q["banda"] == "simultaneo"].set_index(["h", "modelo"])["picp_simultaneo"]
+        partes.append(pd.DataFrame({
+            "error_base": e["base"], "error_modelo": e["modelo"], "error_total": e["total"],
+            "pct_base": 100 * e["prop_base"], "mae": s.xs("mae_f", level="metrica")["total"],
+            **{m: s.xs(m, level="metrica")["total"] for m in ("linf_medio", "linf_max")},
+            "picp": c["modelo"], "picp_observado": c["total"],
+            "picp_simultaneo": simultanea.reindex(c.index),
+            **{m: s.xs(m, level="metrica")["total"] for m in
+               ("mpiw", "winkler", "winkler_max_medio", "winkler_max_glob")},
+        }).astype(float).assign(base=base))
+    t = pd.concat(partes).set_index("base", append=True)
+    ref = t["error_total"].xs((referencia, next(iter(evs))), level=("modelo", "base"))
+    t.insert(4, "relativo", t["error_total"] / ref.reindex(t.index.get_level_values("h")).to_numpy())
+    return t
+
+
+def mejores_por_validacion(modelos: dict, representadas: dict, observado, n: int, tau, grupos: dict,
+                           pesos_tau=None) -> pd.DataFrame:
+    """El mejor modelo y base de cada grupo, elegido sólo con el entrenamiento.
+
+    El error de validación de cada modelo es contra la curva de su base, y no se compara entre
+    bases. Se le agrega el error de la base en los mismos días: error_val² = modelo² + base².
+
+    Parámetros
+    ----------
+    modelos : dict[str, dict]
+        {base: {nombre: modelo ajustado con las primeras n filas}}.
+    representadas : dict[str, np.ndarray (T, G)]
+        {base: curvas representadas}.
+    observado : array-like (T, G)
+        Serie observada sin representar.
+    n : int
+        Número de curvas de entrenamiento.
+    tau : array-like (G,) o Dominio
+        Grilla de τ, o el `Dominio` que ya trae su ponderación.
+    grupos : dict[str, iterable de str]
+        {grupo: nombres de los modelos que compiten en él}.
+    pesos_tau : array-like (G,) o None, por defecto None
+        Ponderación no negativa de las regiones de τ; None es uniforme.
+
+    Devuelve
+    --------
+    pd.DataFrame
+        Índice grupo; columnas modelo, base, nombre ("modelo|base"), val_base, val_modelo y val_total.
+
+    Restricciones
+    -------------
+    - Los modelos deben tener `seleccion_`, y todos la misma validación (ValueError): con días o
+      horizontes distintos, los errores no se comparan.
+    - Un nombre que no está en `modelos` se omite; un grupo sin modelos da ValueError.
+    """
+    dom, O = como_dominio(tau, pesos_tau), np.asarray(observado, dtype=float)
+    filas, validaciones = [], []
+    for grupo, nombres in grupos.items():
+        candidatos = []
+        for base, ms in modelos.items():
+            for nombre in (m for m in nombres if m in ms):
+                sel = ms[nombre].seleccion_
+                validaciones.append(sel.validacion)
+                a = bloques_de_validacion(n, sel.validacion["frac_val"], sel.validacion["pliegues"])[0][0]
+                eb = rmse_f(O[a:n], representadas[base][a:n], dom)
+                candidatos.append({"grupo": grupo, "modelo": nombre, "base": base,
+                                   "nombre": f"{nombre}|{base}", "val_base": eb,
+                                   "val_modelo": sel.rmse_val,
+                                   "val_total": float(np.hypot(eb, sel.rmse_val))})
+        if not candidatos:
+            raise ValueError(f"No hay modelos del grupo {grupo!r}.")
+        filas.append(min(candidatos, key=lambda c: c["val_total"]))
+    if any(v != validaciones[0] for v in validaciones):
+        raise ValueError("Los modelos no se eligieron con la misma validación.")
+    return pd.DataFrame(filas).set_index("grupo")
+
+
+def describir_modelo(modelo, base: str | None = None, K: int | None = None) -> str:
+    """Especificación de un modelo ajustado, en palabras y leída del propio modelo.
+
+    P. ej. "FARX de Bosq, rezagos 1 a 7, con día de la semana, 15 componentes, base Fourier (K = 15)".
+
+    Parámetros
+    ----------
+    modelo : ModeloFAR
+        Modelo ya ajustado.
+    base : str o None, por defecto None
+        Base de las curvas con que se ajustó; None no la escribe.
+    K : int o None, por defecto None
+        Funciones de esa base.
+
+    Devuelve
+    --------
+    str
+        Método, rezagos u órdenes, exógenas, componentes y base.
+
+    Restricciones
+    -------------
+    - Las exógenas se nombran por grupo si vienen de `exogenas_calendario`; si no, una por una.
+    """
+    exo = list(getattr(modelo, "nombres_exogenas_", None) or [])
+    grupos = {"día de la semana": [v for v in exo if v in DIAS_EXOGENAS],
+              "mes": [v for v in exo if v.startswith("mes_")], "feriados": [v for v in exo if v == "feriado"]}
+    sueltas = [v for v in exo if not any(v in g for g in grupos.values())]
+    con = [g for g, v in grupos.items() if v] + sueltas
+    if hasattr(modelo, "estacion"):
+        e = modelo.estacion
+        partes = ["Persistencia, repite " + ("el día anterior" if e == 1 else f"el valor de hace {e} días")]
+    elif hasattr(modelo, "estacional"):
+        P, D, Q, s = modelo.estacional
+        partes = [f"SARIMA{'X' if exo else ''} funcional {tuple(modelo.orden)}({P}, {D}, {Q})[{s}]",
+                  "operadores " + {"completo": "completos", "diagonal": "diagonales"}[modelo.operadores]]
+    else:
+        metodo = {"FARBosq": "de Bosq", "FactoresPredictivos": "KO (Kargin-Onatski)",
+                  "FARCanonico": "CCA (correlación canónica)"}.get(type(modelo).__name__, type(modelo).__name__)
+        r = [int(i) for i in modelo.rezagos_]
+        rezagos = (f"rezago {r[0]}" if len(r) == 1 else f"rezagos {r[0]} a {r[-1]}"
+                   if len(r) > 2 and r == list(range(r[0], r[-1] + 1)) else "rezagos " + ", ".join(map(str, r)))
+        partes = [f"FAR{'X' if exo else ''} {metodo}", rezagos]
+    if con:
+        partes.append("con " + " y ".join(con))
+    if not hasattr(modelo, "estacion"):
+        partes.append(f"{modelo.d_} componente" + ("s" if modelo.d_ != 1 else ""))
+    if base is not None:
+        partes.append(f"base {NOMBRES_BASES.get(base, base)}" + (f" (K = {K})" if K is not None else ""))
+    return ", ".join(partes)
 
 
 def elegir_principales(seleccion: pd.DataFrame, margen: float = 0.0) -> tuple[dict, str]:

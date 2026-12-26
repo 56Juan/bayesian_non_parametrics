@@ -22,6 +22,11 @@
   "FAR rezagos": {
     "rezagos": [
       1,
+      2,
+      3,
+      4,
+      5,
+      6,
       7
     ],
     "componentes": "prediccion",
@@ -36,10 +41,209 @@
     ],
     "rezagos": [
       1,
+      2,
+      3,
+      4,
+      5,
+      6,
       7
     ],
     "componentes": "prediccion",
     "max_componentes": 24,
+    "frac_val": 0.2,
+    "pliegues": 1,
+    "h_val": 1
+  },
+  "FAR KO": {
+    "rezagos": 1,
+    "dia": false,
+    "ks": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12
+    ],
+    "alphas": [
+      0.1,
+      1,
+      10,
+      100
+    ],
+    "frac_val": 0.2,
+    "pliegues": 1,
+    "h_val": 1
+  },
+  "FAR rezagos KO": {
+    "rezagos": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "dia": false,
+    "ks": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12
+    ],
+    "alphas": [
+      0.1,
+      1,
+      10,
+      100
+    ],
+    "frac_val": 0.2,
+    "pliegues": 1,
+    "h_val": 1
+  },
+  "FARX KO": {
+    "rezagos": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "dia": true,
+    "ks": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12
+    ],
+    "alphas": [
+      0.1,
+      1,
+      10,
+      100
+    ],
+    "frac_val": 0.2,
+    "pliegues": 1,
+    "h_val": 1
+  },
+  "FAR CCA": {
+    "rezagos": 1,
+    "dia": false,
+    "ks": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12
+    ],
+    "suavidades": [
+      100.0,
+      10000.0,
+      1000000.0,
+      100000000.0
+    ],
+    "frac_val": 0.2,
+    "pliegues": 1,
+    "h_val": 1
+  },
+  "FAR rezagos CCA": {
+    "rezagos": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "dia": false,
+    "ks": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12
+    ],
+    "suavidades": [
+      100.0,
+      10000.0,
+      1000000.0,
+      100000000.0
+    ],
+    "frac_val": 0.2,
+    "pliegues": 1,
+    "h_val": 1
+  },
+  "FARX CCA": {
+    "rezagos": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "dia": true,
+    "ks": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12
+    ],
+    "suavidades": [
+      100.0,
+      10000.0,
+      1000000.0,
+      100000000.0
+    ],
     "frac_val": 0.2,
     "pliegues": 1,
     "h_val": 1

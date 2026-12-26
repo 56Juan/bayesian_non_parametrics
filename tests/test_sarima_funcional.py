@@ -10,7 +10,8 @@ from model_times_series_fd.analisis import exogenas_calendario
 from model_times_series_fd.models.far.far_bosq import FARBosq
 from model_times_series_fd.models.persistencia import Ingenuo
 from model_times_series_fd.models.sarima_funcional import SARIMAFuncional, seleccionar_sarima
-from model_times_series_fd.models.sarima_funcional.estimacion import (_Problema, estimar,
+from model_times_series_fd.models.sarima_funcional.estimacion import (_GRANDE, _minimizar,
+                                                                      _Problema, estimar,
                                                                       innovaciones)
 from model_times_series_fd.models.sarima_funcional.polinomios import (coef_diferencia, diferenciar,
                                                                       expandir, radio)
@@ -84,6 +85,39 @@ def test_recupera_los_operadores():
     assert r["convergio"] and np.allclose(r["sigma"], np.eye(2), atol=0.05)
     for c, v in zip(("Phi", "Phi_s", "Theta", "Theta_s"), (PHI, PHIS, THE, THES)):
         assert np.allclose(r[c][0], v, atol=0.12), c
+
+
+def test_penalizacion_del_ma():
+    """-log det(I - F x F): con un score, -log(1 - theta^2); sin tope al acercarse al límite."""
+    w = np.random.default_rng(0).normal(size=(200, 1))
+    sin, con = (_Problema(w, (0, 0, 1, 0), 7, False, c) for c in (0.0, 4.0))
+    for theta in (0.0, 0.5, -0.99):
+        x = np.array([theta, 0.0])
+        assert np.isclose(con(x)[0] - sin(x)[0], -4 / 200 * np.log(1 - theta**2))
+    assert con(np.array([1.0, 0.0]))[0] == _GRANDE
+
+
+def test_minimizar_acorta_los_pasos_no_permitidos():
+    """Mínimo junto a un muro: el primer paso lo cruza y el ajuste sigue."""
+    def f(x):
+        if x[0] >= 1:
+            return _GRANDE, np.zeros(2)
+        return (50 * (x[0] - 0.999) ** 2 + (x[1] + 3) ** 2,
+                np.array([100 * (x[0] - 0.999), 2 * (x[1] + 3)]))
+    x, ok = _minimizar(f, np.array([0.99, 40.0]), 200, tol=1e-10)
+    assert ok and np.allclose(x, [0.999, -3], atol=1e-4)
+    assert not _minimizar(f, np.array([0.99, 40.0]), 1)[1]
+
+
+@pytest.mark.parametrize("semilla", [1, 3, 6])
+def test_ajuste_reproducible_junto_al_limite(semilla):
+    """Una diferencia de más lleva el MA al límite: un cambio de 1e-9 no debe mover el ajuste."""
+    rng = np.random.default_rng(semilla)
+    w = np.diff(rng.normal(size=(400, 4)) @ rng.normal(size=(4, 4)), axis=0)
+    r = [estimar(w * (1 + 1e-9 * v), (1, 1), (1, 0, 7)) for v in (0, rng.normal(size=w.shape))]
+    a, b = (innovaciones(w, q["A"], q["M"]) for q in r)
+    assert all(q["convergio"] and radio(q["M"]) < 1 for q in r)
+    assert (np.sqrt(np.mean((a - b) ** 2, axis=0)) < 0.05 * a.std(axis=0)).all()
 
 
 def test_diagonal_es_un_sarima_por_score():

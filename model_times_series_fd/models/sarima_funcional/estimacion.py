@@ -15,6 +15,11 @@ anteponen filas libres r_0 al lado derecho de la recursión (`_resolver`). Con o
 de cada score por separado: un SARIMA univariado por score. La recursión del MA es un sistema
 triangular en banda, que se resuelve de una vez, y el gradiente sale del sistema traspuesto.
 
+Al objetivo se le suma -(c/n) log det(I - F ⊗ F) por cada factor F del MA (`_penalizacion`, con
+c = 4): vale casi cero lejos del límite de invertibilidad y crece sin tope al acercarse. Sin ella
+el óptimo suele quedar pegado al límite y el resultado depende de errores de redondeo. Se minimiza
+con L-BFGS y un retroceso que sólo acorta los pasos que salen de la región invertible (`_minimizar`).
+
 Los scores se tipifican antes de estimar y los operadores se devuelven en la escala original. El
 punto inicial es el de Hannan y Rissanen (1982, Biometrika 69(1), 81-94): innovaciones de una
 autorregresión larga y luego MCO.
@@ -29,13 +34,13 @@ from __future__ import annotations
 
 import numpy as np
 from scipy.linalg.lapack import dtbtrs
-from scipy.optimize import minimize
 
 from .polinomios import expandir, gradiente_factores, radio
 
 __all__ = ["innovaciones", "estimar"]
 
 _GRANDE = 1e10
+_PENALIZACION = 4.0      # c; elegida por validación y estabilidad, no por la prueba
 
 
 def _banda(M: dict, n: int, k: int) -> np.ndarray:
@@ -164,8 +169,44 @@ def _objetivo(e, diagonal: bool):
     return 0.5 * float(ld), np.linalg.solve(S, e.T).T / n
 
 
+def _penalizacion(factor, diagonal: bool) -> tuple[float, list]:
+    """-log det(I - F ⊗ F), con F la matriz compañera de un factor del MA, y su gradiente.
+
+    Parámetros
+    ----------
+    factor : list[np.ndarray (k, k)]
+        Coeficientes del factor (Theta o Theta_s).
+    diagonal : bool
+        True penaliza cada score por separado.
+
+    Devuelve
+    --------
+    tuple[float, list[np.ndarray (k, k)]]
+        Valor y derivada respecto de cada coeficiente; (0, []) sin coeficientes.
+
+    Restricciones
+    -------------
+    - Factor invertible (radio < 1): ahí el determinante es positivo.
+    """
+    if not factor:
+        return 0.0, []
+    if diagonal:
+        partes = [_penalizacion([B[a:a + 1, a:a + 1] for B in factor], False)
+                  for a in range(factor[0].shape[0])]
+        return (sum(v for v, _ in partes),
+                [np.diag([g[j][0, 0] for _, g in partes]) for j in range(len(factor))])
+    k = factor[0].shape[0]
+    m = k * len(factor)
+    F = np.eye(m, k=-k)
+    F[:k] = np.hstack(factor)
+    K = np.eye(m * m) - np.kron(F, F)
+    N = np.linalg.inv(K).reshape(m, m, m, m)
+    G = np.einsum("bdac,cd->ab", N, F) + np.einsum("dbca,cd->ab", N, F)
+    return -float(np.linalg.slogdet(K)[1]), [G[:k, j:j + k] for j in range(0, m, k)]
+
+
 class _Problema:
-    """Verosimilitud condicional de unos scores tipificados, como función de un vector.
+    """Verosimilitud condicional penalizada de unos scores tipificados, como función de un vector.
 
     Parámetros
     ----------
@@ -177,13 +218,15 @@ class _Problema:
         Período estacional.
     diagonal : bool
         True restringe los operadores a la diagonal.
+    penalizacion : float, por defecto _PENALIZACION
+        c de la penalización del MA, c / n; 0 la quita.
 
     Restricciones
     -------------
     - Uso interno de `estimar`.
     """
 
-    def __init__(self, y, ordenes, s: int, diagonal: bool):
+    def __init__(self, y, ordenes, s: int, diagonal: bool, penalizacion: float = _PENALIZACION):
         """Guarda los datos y el tamaño de cada bloque.
 
         Parámetros
@@ -195,7 +238,7 @@ class _Problema:
         - Ninguna propia.
         """
         self.y, self.ordenes, self.s, self.diagonal = y, ordenes, s, diagonal
-        self.k = y.shape[1]
+        self.k, self.peso = y.shape[1], penalizacion / y.shape[0]
         self.tam = self.k if diagonal else self.k**2
         p, P, q, Q = ordenes
         self.previas = q + Q * s                                  # innovaciones de arranque
@@ -254,12 +297,12 @@ class _Problema:
         Devuelve
         --------
         tuple[float, np.ndarray]
-            (1/2) log det Sigma(x) y su gradiente; un valor muy grande si la recursión desborda.
+            (1/2) log det Sigma(x) más la penalización, y su gradiente; un valor muy grande si la
+            recursión desborda.
 
         Restricciones
         -------------
-        - Un MA no invertible devuelve el valor muy grande: el optimizador se queda en la región
-          invertible.
+        - Un MA no invertible devuelve el valor muy grande: `_minimizar` acorta ese paso.
         """
         Phi, Phis, The, Thes = self.matrices(x)
         A, M = expandir(Phi, Phis, self.s), expandir(The, Thes, self.s)
@@ -282,7 +325,78 @@ class _Problema:
         gM = {l: lam[l:].T @ e[:-l] for l in M}
         grupos = [*gradiente_factores(gA, Phi, Phis, self.s),
                   *gradiente_factores(gM, The, Thes, self.s)]
+        for g, factor in ((2, The), (3, Thes)):
+            v, dv = _penalizacion(factor, self.diagonal)
+            f += self.peso * v
+            grupos[g] = [a + self.peso * b for a, b in zip(grupos[g], dv)]
         return f, np.concatenate([self.vector(grupos), lam[:q].ravel()])
+
+
+def _minimizar(fun, x, max_iter: int, memoria: int = 20, tol: float = 1e-6,
+               ventana: int = 10) -> tuple[np.ndarray, bool]:
+    """L-BFGS con retroceso: un paso fuera de la región permitida sólo se acorta.
+
+    Parámetros
+    ----------
+    fun : callable
+        x -> (valor, gradiente); un valor >= _GRANDE marca un punto no permitido.
+    x : np.ndarray
+        Punto inicial, permitido.
+    max_iter : int
+        Tope de iteraciones.
+    memoria : int, por defecto 20
+        Pares de L-BFGS que se guardan.
+    tol : float, por defecto 1e-6
+        Para si el gradiente baja de tol, o si la mejora media por iteración, relativa al valor,
+        baja de tol en las últimas `ventana` iteraciones.
+    ventana : int, por defecto 10
+        Iteraciones de esa media: una sola mejora chica no detiene el ajuste.
+
+    Devuelve
+    --------
+    tuple[np.ndarray, bool]
+        El último punto y si cumplió el criterio.
+
+    Restricciones
+    -------------
+    - Óptimo local. El valor nunca sube de una iteración a otra.
+    """
+    f, g = fun(x)
+    pares, valores = [], [f]
+    while True:
+        if np.abs(g).max() < tol or (len(valores) > ventana and valores[-1 - ventana] - f
+                                     < tol * ventana * max(1.0, abs(f))):
+            return x, True
+        if len(valores) > max_iter:
+            return x, False
+        d, alfas = -g, []
+        for s, y in reversed(pares):
+            alfas.append((s @ d) / (s @ y))
+            d = d - alfas[-1] * y
+        if pares:
+            s, y = pares[-1]
+            d = d * ((s @ y) / (y @ y))
+        else:
+            d = d / max(1.0, np.linalg.norm(g))
+        for (s, y), a in zip(pares, reversed(alfas)):
+            d = d + s * (a - (y @ d) / (s @ y))
+        pendiente, t = g @ d, 1.0
+        for _ in range(40 if pendiente < 0 else 0):
+            f1, g1 = fun(x + t * d)
+            if f1 <= f + 1e-4 * t * pendiente:
+                break
+            t *= 0.3 if f1 >= _GRANDE else np.clip(-pendiente * t / (2 * (f1 - f - pendiente * t)),
+                                                   0.1, 0.5)
+        else:
+            if not pares:
+                return x, False
+            pares = []                                         # reintenta desde el gradiente
+            continue
+        s, y = t * d, g1 - g
+        x, f, g = x + s, f1, g1
+        valores.append(f)
+        if s @ y > 1e-10 * np.linalg.norm(s) * np.linalg.norm(y):
+            pares = [*pares, (s, y)][-memoria:]
 
 
 def _mco(Y, bloques, diagonal: bool) -> list:
@@ -359,8 +473,8 @@ def _inicial(y, ordenes, s: int, diagonal: bool) -> list[list]:
     return grupos
 
 
-def estimar(w, orden, estacional, diagonal: bool = False, max_iter: int = 500) -> dict:
-    """Estima el SARMA de los scores por máxima verosimilitud condicional.
+def estimar(w, orden, estacional, diagonal: bool = False, max_iter: int = 1000) -> dict:
+    """Estima el SARMA de los scores por máxima verosimilitud condicional penalizada.
 
     Parámetros
     ----------
@@ -372,8 +486,8 @@ def estimar(w, orden, estacional, diagonal: bool = False, max_iter: int = 500) -
         (P, Q, s).
     diagonal : bool, por defecto False
         True: un SARMA univariado por score.
-    max_iter : int, por defecto 500
-        Tope de iteraciones de L-BFGS-B.
+    max_iter : int, por defecto 1000
+        Tope de iteraciones de L-BFGS.
 
     Devuelve
     --------
@@ -400,12 +514,10 @@ def estimar(w, orden, estacional, diagonal: bool = False, max_iter: int = 500) -
         x0 = prob.vector(_inicial(w / esc, ordenes, s, diagonal))
         x0 = np.concatenate([x0, np.zeros(prob.previas * k)])
         x0 = min((x0, np.zeros_like(x0)), key=lambda x: prob(x)[0])
-        r = minimize(prob, x0, jac=True, method="L-BFGS-B",
-                     options=dict(maxiter=max_iter, maxfun=2 * max_iter, maxcor=20, gtol=1e-6,
-                                  ftol=1e-11))
+        x, ok = _minimizar(prob, x0, max_iter)
         cambio = esc[:, None] / esc[None, :]                   # vuelve a la escala de los scores
-        grupos = [[B * cambio for B in g] for g in prob.matrices(r.x)]
-        ok, npar = bool(r.success), prob.largo
+        grupos = [[B * cambio for B in g] for g in prob.matrices(x)]
+        npar = prob.largo
     A, M = expandir(grupos[0], grupos[1], s), expandir(grupos[2], grupos[3], s)
     e = innovaciones(w, A, M)
     e = innovaciones(w, A, M, e.T @ e / e.shape[0]) if M else e

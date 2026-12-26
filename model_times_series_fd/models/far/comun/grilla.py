@@ -163,6 +163,7 @@ class FARGrilla(ModeloFAR):
     """
 
     _parametros = ("k", "alpha")
+    _memoria = None         # dict que comparten los candidatos de un selector (ver `_recordar`)
 
     def __init__(self, tau, k: int, rezagos, pesos_tau):
         """Valida k y guarda la configuración común.
@@ -233,6 +234,32 @@ class FARGrilla(ModeloFAR):
         -------------
         - Requiere `_Z` y `_raiz_w`, que deja `ajustar`.
         """
+
+    def _recordar(self, clave, calcular):
+        """`calcular()`, o lo ya calculado por otro candidato del mismo selector.
+
+        Parámetros
+        ----------
+        clave : tuple
+            Lo que distingue al cálculo, además del largo del entrenamiento; sin k.
+        calcular : callable
+            Función sin argumentos.
+
+        Devuelve
+        --------
+        object
+            El resultado, que no se debe modificar.
+
+        Restricciones
+        -------------
+        - Los candidatos que comparten `_memoria` deben tener los mismos datos y rezagos.
+        """
+        if self._memoria is None:
+            return calcular()
+        clave = (self._Z.shape[0], *clave)
+        if clave not in self._memoria:
+            self._memoria[clave] = calcular()
+        return self._memoria[clave]
 
     def _momentos(self) -> tuple[np.ndarray, np.ndarray]:
         """Momentos de entrenamiento en coordenadas z.

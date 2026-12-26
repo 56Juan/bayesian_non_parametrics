@@ -294,3 +294,16 @@ def test_validaciones():
         FARCanonico(TAU).nucleo()
     with pytest.raises(RuntimeError):
         FARBosq(TAU, 1, 1).nucleo()
+
+
+def test_los_selectores_dan_lo_mismo_que_ajustar_cada_candidato():
+    X = np.random.default_rng(5).normal(size=(120, 3)) @ E + 1
+    X[1:] += 0.6 * (X[:-1] - 1)
+    dom = Dominio(TAU)
+    for f, clase, pen in ((seleccionar_factores, FactoresPredictivos, (1e-3, 0.1)),
+                          (seleccionar_canonico, FARCanonico, (1e-2, 1.0))):
+        _, sel = f(X, dom, (1, 2, 3), pen, 2, pliegues=2)
+        for (k, a), error in sel.errores.items():
+            p = [clase(dom, k, a, 2).ajustar(X[:i]).predecir(X[i - 2:j - 1], 1)
+                 for i, j in ((96, 108), (108, 120))]
+            assert np.isclose(error, rmse_f(X[96:], np.vstack(p), dom))
