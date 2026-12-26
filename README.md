@@ -84,5 +84,4 @@ Se evalúa sobre **escenarios simulados** (TAR, GARCH y multimodalidad) y sobre 
 - **Presentación:** [`reports/PRESENTACION_TESIS.pptx`](reports/PRESENTACION_TESIS.pptx).
 
 ## Extra
-
-Este repositorio tiene la finalidad de documentar mi proyecto de tesis. Requiere **Python ≥ 3.11** (`pip install -e .` desde la raíz) y MATLAB por separado para ejecutar los `.m`. No sigue un formato estándar de documentación, por lo que **no se incluyeron módulos de ETL ni pipelines de validación de datos**.
+Requiere **Python ≥ 3.11** (`pip install -e .` desde la raíz) y MATLAB por separado para ejecutar los `.m`. 
