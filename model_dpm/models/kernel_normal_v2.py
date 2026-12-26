@@ -2,6 +2,9 @@ import numpy as np
 from scipy.stats import norm, invgamma, beta, gamma
 import math
 
+# Límites numéricos de sigma2_h en escala estandarizada; no deben activarse
+LIMITES = (1e-6, 1e6)
+
 class DPMNormal:
     """
     Dirichlet Process Mixture con kernel Normal-Inversa-Gamma.
@@ -22,7 +25,7 @@ class DPMNormal:
         y : array
             Datos observados
         H : int
-            Truncamiento stick-breaking inicial
+            Componentes iniciales; el número crece o baja en cada iteración
         """
         self.y = np.array(y)
         self.n = len(y)
@@ -85,7 +88,7 @@ class DPMNormal:
         self.sigma2 = np.zeros(self.H)
         for h in range(self.H):
             self.sigma2[h] = invgamma.rvs(self.a0, scale=self.b0)
-            self.sigma2[h] = np.clip(self.sigma2[h], 0.01, 100.0)  # Evitar extremos
+            self.sigma2[h] = np.clip(self.sigma2[h], *LIMITES)  # Evitar extremos
             self.mu[h] = np.random.normal(self.mu0, math.sqrt(self.sigma2[h] / self.kappa0))
         
         # Asignaciones iniciales
@@ -100,37 +103,35 @@ class DPMNormal:
             self.z[i] = np.random.choice(self.H, p=probs)
     
     def _stick_breaking(self, v):
-        """Convierte v_h en pesos w_h mediante stick-breaking"""
-        w = np.zeros_like(v)
-        remaining = 1.0
-        for h in range(len(v)):
-            w[h] = v[h] * remaining
-            remaining *= (1 - v[h])
-        return w / w.sum()  # Normalizar
-    
-    def sample_slice_variables(self):
-        """Paso 2: Generar variables auxiliares u_i"""
-        u = np.array([np.random.uniform(0, self.w[self.z[i]]) for i in range(self.n)])
-        
-        # Expandir truncamiento si es necesario
-        u_min = u.min()
-        while self.w.sum() < 1 - u_min or len(self.w) < 3:
-            # Agregar nuevos sticks
+        """Convierte v_h en pesos w_h; suman menos de 1: falta la masa de los sticks no creados"""
+        return v * np.concatenate(([1.0], np.cumprod(1 - v)[:-1]))
+
+    def _extender(self, masa):
+        """Agrega componentes desde el prior hasta que la masa sin asignar sea menor que `masa`"""
+        resto = np.prod(1 - self.v)
+        while resto >= masa:
             v_new = np.random.beta(1, self.M)
             self.v = np.append(self.v, v_new)
-            
+            resto *= 1 - v_new
+
             # Muestrear nuevo cluster de G₀
             sigma2_new = invgamma.rvs(self.a0, scale=self.b0)
-            sigma2_new = np.clip(sigma2_new, 0.01, 100.0)
+            sigma2_new = np.clip(sigma2_new, *LIMITES)
             mu_new = np.random.normal(self.mu0, math.sqrt(sigma2_new / self.kappa0))
-            
+
             self.sigma2 = np.append(self.sigma2, sigma2_new)
             self.mu = np.append(self.mu, mu_new)
-            self.H += 1
-            
-            # Recalcular pesos
-            self.w = self._stick_breaking(self.v)
-        
+
+        self.H = len(self.v)
+        self.w = self._stick_breaking(self.v)
+    
+    def sample_slice_variables(self):
+        """Paso 2: Generar variables auxiliares u_i y los componentes que falten"""
+        u = np.array([np.random.uniform(0, self.w[self.z[i]]) for i in range(self.n)])
+
+        # Con masa restante < min(u), ningún componente no creado puede tener w_h > u_i
+        self._extender(u.min())
+
         return u
     
     def update_assignments(self, u):
@@ -170,7 +171,7 @@ class DPMNormal:
                 
                 # Muestrear σ²_h | y
                 self.sigma2[h] = invgamma.rvs(a_n, scale=b_n)
-                self.sigma2[h] = np.clip(self.sigma2[h], 0.01, 100.0)
+                self.sigma2[h] = np.clip(self.sigma2[h], *LIMITES)
                 
                 # Muestrear μ_h | σ²_h, y
                 self.mu[h] = np.random.normal(mu_n, math.sqrt(self.sigma2[h] / kappa_n))
@@ -178,37 +179,25 @@ class DPMNormal:
             else:
                 # Cluster vacío: muestrear de G₀
                 self.sigma2[h] = invgamma.rvs(self.a0, scale=self.b0)
-                self.sigma2[h] = np.clip(self.sigma2[h], 0.01, 100.0)
+                self.sigma2[h] = np.clip(self.sigma2[h], *LIMITES)
                 self.mu[h] = np.random.normal(self.mu0, math.sqrt(self.sigma2[h] / self.kappa0))
     
     def update_weights(self):
-        """Paso 5: Actualizar v_h y recalcular w_h"""
-        
-        # Contar observaciones por cluster
-        n_h = np.array([np.sum(self.z == h) for h in range(self.H)])
-        
-        for h in range(self.H):
-            # Suma de observaciones en clusters posteriores
-            tail_count = n_h[h+1:].sum() if h+1 < self.H else 0
-            
-            # Posterior Beta
-            self.v[h] = np.random.beta(1 + n_h[h], self.M + tail_count)
-        
-        # Recalcular pesos
+        """Paso 5: Actualizar v_h hasta el último componente ocupado; el resto se vuelve a crear"""
+        self.H = self.z.max() + 1
+        self.mu = self.mu[:self.H]
+        self.sigma2 = self.sigma2[:self.H]
+
+        n_h = np.bincount(self.z, minlength=self.H)
+        cola = n_h.sum() - np.cumsum(n_h)          # observaciones en componentes posteriores
+        self.v = np.random.beta(1 + n_h, self.M + cola)
         self.w = self._stick_breaking(self.v)
     
     def update_concentration(self):
-        """Paso 6: Actualizar M (Escobar & West style)"""
-        
-        # log(1 - v_h) para la likelihood
+        """Paso 6: Actualizar M (Gibbs conjugado): v_h ~ Beta(1, M) en los H componentes"""
         log_terms = np.sum(np.log(np.clip(1 - self.v, 1e-10, 1.0)))
-        
-        # Posterior Gamma
-        alpha_post = self.alpha_M + self.H - 1
-        beta_post = self.beta_M - log_terms
-        beta_post = max(beta_post, 0.01)  # Evitar negativos
-        
-        self.M = np.random.gamma(alpha_post, 1.0/beta_post)
+
+        self.M = np.random.gamma(self.alpha_M + self.H, 1.0 / (self.beta_M - log_terms))
         self.M = np.clip(self.M, 0.01, 100.0)
     
     def update_hyperparameters(self):
@@ -250,7 +239,6 @@ class DPMNormal:
         log_kappa = math.log(self.kappa0)
         log_kappa_prop = np.random.normal(log_kappa, self.mh_scales['kappa0'])
         kappa_prop = math.exp(log_kappa_prop)
-        kappa_prop = np.clip(kappa_prop, 0.01, 100.0)
         
         # Log-likelihood - solo clusters activos
         active_clusters = np.unique(self.z)
@@ -260,17 +248,19 @@ class DPMNormal:
         diff_sq = (mu_active - self.mu0)**2
         inv_sigma2 = np.clip(1.0 / sigma2_active, 1e-6, 1e6)
         
-        log_like_curr = -0.5 * self.kappa0 * np.sum(diff_sq * inv_sigma2)
-        log_like_prop = -0.5 * kappa_prop * np.sum(diff_sq * inv_sigma2)
+        log_like_curr = 0.5 * len(active_clusters) * math.log(self.kappa0) - 0.5 * self.kappa0 * np.sum(diff_sq * inv_sigma2)
+        log_like_prop = 0.5 * len(active_clusters) * math.log(kappa_prop) - 0.5 * kappa_prop * np.sum(diff_sq * inv_sigma2)
         
         # Log-prior
         log_prior_curr = (self.alpha_kappa - 1) * math.log(self.kappa0) - self.beta_kappa * self.kappa0
         log_prior_prop = (self.alpha_kappa - 1) * math.log(kappa_prop) - self.beta_kappa * kappa_prop
         
         log_r = (log_like_prop + log_prior_prop) - (log_like_curr + log_prior_curr)
+        log_r += log_kappa_prop - log_kappa  # Jacobiano: se propone en log κ₀
         log_r = np.clip(log_r, -50, 50)  # Evitar overflow
         
-        accept = math.log(np.random.rand()) < log_r
+        # Prior truncado a [0.01, 100]: fuera de ahí se rechaza
+        accept = 0.01 <= kappa_prop <= 100.0 and math.log(np.random.rand()) < log_r
         if accept:
             self.kappa0 = kappa_prop
         
@@ -281,7 +271,6 @@ class DPMNormal:
         log_a = math.log(self.a0)
         log_a_prop = np.random.normal(log_a, self.mh_scales['a0'])
         a_prop = math.exp(log_a_prop)
-        a_prop = np.clip(a_prop, 0.5, 20.0)
         
         # Log-likelihood - solo clusters activos
         active_clusters = np.unique(self.z)
@@ -299,9 +288,11 @@ class DPMNormal:
         log_prior_prop = (self.alpha_a - 1) * math.log(a_prop) - self.beta_a * a_prop
         
         log_r = (log_like_prop + log_prior_prop) - (log_like_curr + log_prior_curr)
+        log_r += log_a_prop - log_a  # Jacobiano: se propone en log a₀
         log_r = np.clip(log_r, -50, 50)
         
-        accept = math.log(np.random.rand()) < log_r
+        # Prior truncado a [0.5, 20]: fuera de ahí se rechaza
+        accept = 0.5 <= a_prop <= 20.0 and math.log(np.random.rand()) < log_r
         if accept:
             self.a0 = a_prop
         
@@ -317,7 +308,7 @@ class DPMNormal:
         beta_post = self.beta_b + np.sum(inv_sigma2)
         
         self.b0 = np.random.gamma(alpha_post, 1.0/beta_post)
-        self.b0 = np.clip(self.b0, 0.01, 100.0)
+        self.b0 = np.clip(self.b0, *LIMITES)
     
     def adapt_mh_scales(self, iteration):
         """Adaptar escalas de propuestas MH (durante burn-in)"""
@@ -342,10 +333,11 @@ class DPMNormal:
             # Ciclo principal de Slice Sampling
             u = self.sample_slice_variables()
             self.update_assignments(u)
+            self.update_hyperparameters()
             self.update_clusters()
             self.update_weights()
             self.update_concentration()
-            self.update_hyperparameters()
+            self._extender(1e-6)
             
             # Adaptar propuestas durante burn-in
             if it < burnin:
@@ -367,7 +359,7 @@ class DPMNormal:
                 self.trace['z'].append(self.z.copy())
                 self.trace['mu'].append(mu_original.copy())
                 self.trace['sigma2'].append(sigma2_original.copy())
-                self.trace['w'].append(self.w.copy())
+                self.trace['w'].append(self.w / self.w.sum())
                 self.trace['n_clusters'].append(active_clusters)
             
             # Verbose
