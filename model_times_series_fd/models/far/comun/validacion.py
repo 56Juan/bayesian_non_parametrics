@@ -29,6 +29,7 @@ import numpy as np
 
 from ....fit.metricas import rmse_f
 from ....utils.curvas import curvas
+from ....utils.paralelo import repartir
 from .exogenas import matriz_exogenas
 from .seleccion import Seleccion
 
@@ -158,9 +159,42 @@ def pronosticos_en_bloques(X, construir, bloques, hs, pliegue=None, exogenas=Non
     return {k: (np.vstack(obs[k]), np.vstack(pred[k])) for k in hs}
 
 
+def _error_candidato(c, X, tau, construir, bloques, hs, corr, exogenas, pesos_tau) -> float | None:
+    """RMSE_F de validación de un candidato.
+
+    Parámetros
+    ----------
+    c : object
+        Candidato.
+    X, tau, construir, exogenas, pesos_tau
+        Los de `validar_por_prediccion`.
+    bloques : list[tuple[int, int]]
+        Los de `bloques_de_validacion`.
+    hs : tuple[int, ...]
+        Horizontes.
+    corr : dict o None
+        {a: corrección (n, G)} de cada bloque.
+
+    Devuelve
+    --------
+    float o None
+        Promedio de los RMSE_F de cada h; None si no se puede ajustar.
+
+    Restricciones
+    -------------
+    - Uso interno de `validar_por_prediccion`.
+    """
+    try:
+        r = pronosticos_en_bloques(X, lambda: construir(c), bloques, hs,
+                                   None if corr is None else corr.__getitem__, exogenas)
+    except ValueError:
+        return None
+    return float(np.mean([rmse_f(o, p, tau, pesos_tau) for o, p in r.values()]))
+
+
 def validar_por_prediccion(X, tau, construir, candidatos, h=1,
                            frac_val: float = 0.2, pliegues: int = 1, pesos_tau=None,
-                           rtol: float = 1e-9, pliegue=None, exogenas=None):
+                           rtol: float = 1e-9, pliegue=None, exogenas=None, procesos=None):
     """Elige el candidato de menor RMSE_F de pronóstico en validación hacia adelante.
 
     En cada bloque, el candidato se ajusta con las curvas anteriores y pronostica, iterado, las del
@@ -193,6 +227,8 @@ def validar_por_prediccion(X, tau, construir, candidatos, h=1,
         usan X + pliegue(a).
     exogenas : array-like (n, q) o None, por defecto None
         Exógenas de los días de X; en cada bloque sus coeficientes se reestiman.
+    procesos : int o None, por defecto None
+        Candidatos que se prueban a la vez (ver `utils.paralelo.repartir`); None, de a uno.
 
     Devuelve
     --------
@@ -210,14 +246,11 @@ def validar_por_prediccion(X, tau, construir, candidatos, h=1,
     hs = horizontes_validacion(h)
     X = curvas(X, np.shape(X)[-1])
     bloques = bloques_de_validacion(X.shape[0], frac_val, pliegues)
-    corr = None if pliegue is None else {a: pliegue(a) for a, _ in bloques}.__getitem__
-    errores = {}
-    for c in candidatos:
-        try:
-            r = pronosticos_en_bloques(X, lambda: construir(c), bloques, hs, corr, exogenas)
-        except ValueError:
-            continue
-        errores[c] = float(np.mean([rmse_f(o, p, tau, pesos_tau) for o, p in r.values()]))
+    corr = None if pliegue is None else {a: pliegue(a) for a, _ in bloques}
+    candidatos = list(candidatos)
+    r = repartir(_error_candidato, [(c, X, tau, construir, bloques, hs, corr, exogenas, pesos_tau)
+                                    for c in candidatos], procesos)
+    errores = {c: e for c, e in zip(candidatos, r) if e is not None}
     validos = {c: e for c, e in errores.items() if np.isfinite(e)}
     if not validos:
         raise ValueError("Ningún candidato es ajustable con este entrenamiento.")
@@ -227,8 +260,8 @@ def validar_por_prediccion(X, tau, construir, candidatos, h=1,
 
 def seleccionar_por_validacion(X, dominio, construir, candidatos, criterio: str = "prediccion",
                                parametros=("d",), frac_val: float = 0.2, pliegues: int = 1,
-                               h_val=1, pliegue=None,
-                               exogenas=None) -> tuple[object, Seleccion]:
+                               h_val=1, pliegue=None, exogenas=None,
+                               procesos=None) -> tuple[object, Seleccion]:
     """Elección del truncamiento con `validar_por_prediccion`, en forma de `Seleccion`.
 
     Con un solo candidato y criterio "fijo" o "varianza" evalúa la regla misma: `construir` debe
@@ -258,6 +291,8 @@ def seleccionar_por_validacion(X, dominio, construir, candidatos, criterio: str 
         `pliegue(a)` devuelve la corrección (n, G) que se suma a X en el bloque que empieza en a.
     exogenas : array-like (n, q) o None, por defecto None
         Exógenas de los días de X; en cada bloque sus coeficientes se reestiman.
+    procesos : int o None, por defecto None
+        Candidatos que se prueban a la vez; None, de a uno.
 
     Devuelve
     --------
@@ -275,7 +310,7 @@ def seleccionar_por_validacion(X, dominio, construir, candidatos, criterio: str 
     try:
         elegido, errores = validar_por_prediccion(X, dominio, construir, candidatos, h_val,
                                                   frac_val, pliegues, pliegue=pliegue,
-                                                  exogenas=exogenas)
+                                                  exogenas=exogenas, procesos=procesos)
     except ValueError:
         if criterio == "prediccion":
             raise

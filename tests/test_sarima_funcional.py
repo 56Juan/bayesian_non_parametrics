@@ -213,6 +213,18 @@ def test_contrato_y_seleccion(estacional):
     assert v.d_ == 2 and np.isfinite(v.seleccion_.rmse_val)
 
 
+def test_seleccion_en_dos_pasos_y_en_procesos(estacional):
+    X = estacional[:260]
+    kw = dict(ordenes=[(1, 0, 0), (0, 1, 1)], estacionales=[(1, 0, 0, 7), (0, 1, 1, 7)], componentes=(1, 2, 3))
+    arg, sel = seleccionar_sarima(X, DOM, **kw, k_ordenes=2)
+    todo, junta = seleccionar_sarima(X, DOM, **kw)
+    assert len(sel.errores) <= 4 + 2 and all(np.isclose(e, junta.errores[c]) for c, e in sel.errores.items())
+    primero = {c: e for c, e in sel.errores.items() if c[0] == 2}
+    assert (arg["orden"], arg["estacional"]) == min(primero, key=primero.get)[1:]
+    par = seleccionar_sarima(X, DOM, **kw, k_ordenes=2, procesos=2)
+    assert par[0] == arg and par[1].errores == sel.errores
+
+
 def test_argumentos_invalidos():
     for kw in (dict(orden=(1, 0)), dict(orden=(-1, 0, 0)), dict(estacional=(1, 0, 0, 1)),
                dict(operadores="otro"), dict(componentes=0), dict(max_componentes=0)):

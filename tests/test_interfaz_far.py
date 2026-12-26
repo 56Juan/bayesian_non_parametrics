@@ -9,7 +9,7 @@ import pytest
 
 from model_times_series_fd.models.far.comun import (ModeloFAR, Seleccion, seleccionar_por_validacion,
                                                     validar_por_prediccion)
-from model_times_series_fd.models.far.far_bosq import FARBosq, ajustar_bosq
+from model_times_series_fd.models.far.far_bosq import FARBosq
 from model_times_series_fd.models.far.far_cca import FARCanonico, seleccionar_canonico
 from model_times_series_fd.models.far.far_ko import FactoresPredictivos, seleccionar_factores
 from model_times_series_fd.utils.quadrature import Dominio
@@ -110,7 +110,7 @@ def test_bosq_propios(X):
 def test_bosq_varianza_evalua_la_regla(X):
     """Con "varianza", rmse_val es el de la regla rehecha en cada bloque de validación."""
     ent = X[:300]
-    m = ajustar_bosq(ent, DOM, 1, 0.9, pliegues=2)
+    m = FARBosq(DOM, 1, 0.9, pliegues=2).ajustar(ent)
     _, e = validar_por_prediccion(ent, DOM, lambda _: FARBosq(DOM, 1, 0.9), [0.9], pliegues=2)
     s = m.seleccion_
     assert s.criterio == "varianza" and s.errores == {m.d_: e[0.9]} and s.rmse_val == e[0.9]
@@ -118,7 +118,7 @@ def test_bosq_varianza_evalua_la_regla(X):
 
 
 def test_bosq_prediccion_tabla_validacion(X):
-    m = ajustar_bosq(X[:300], DOM, [1, 2], "prediccion", max_componentes=5)
+    m = FARBosq(DOM, [1, 2], "prediccion", max_componentes=5).ajustar(X[:300])
     t = m.tabla_validacion()
     assert t.d.tolist() == [1, 2, 3, 4, 5] and m.seleccion_.candidatos == [1, 2, 3, 4, 5]
     assert t.rmse_val.min() == pytest.approx(m.seleccion_.rmse_val)

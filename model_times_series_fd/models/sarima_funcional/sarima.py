@@ -20,7 +20,7 @@ los scores: lo que queda fuera de las componentes se pronostica con la media.
 
 Funciones
 ---------
-- `seleccionar_sarima(X, tau, ...)`: elige componentes y órdenes por validación.
+- `seleccionar_sarima(X, tau, ...)`: elige órdenes y componentes por validación.
 
 Clases
 ------
@@ -34,11 +34,12 @@ Clases
 from __future__ import annotations
 
 import itertools
+from functools import partial
 
 import numpy as np
 
 from ...utils.quadrature import como_dominio
-from ..far.comun import (ModeloFAR, bloques_de_validacion, criterio_componentes, curvas,
+from ..far.comun import (ModeloFAR, Seleccion, bloques_de_validacion, criterio_componentes, curvas,
                          horizontes_validacion, seleccionar_por_validacion)
 from .estimacion import estimar, innovaciones
 from .polinomios import coef_diferencia, diferenciar, radio
@@ -494,11 +495,61 @@ class SARIMAFuncional(ModeloFAR):
         return f"SARIMAFuncional({self.orden}({P}, {D}, {Q})_{s}, {self.operadores}{cola})"
 
 
-def seleccionar_sarima(X, tau, ordenes=((1, 0, 0), (1, 0, 1), (0, 1, 1)),
-                       estacionales=((1, 0, 0, 7), (0, 1, 1, 7)), componentes=(1, 2, 3, 4),
+class _QueConverge(SARIMAFuncional):
+    """SARIMA que rechaza los ajustes que no convergen; sólo para `seleccionar_sarima`."""
+
+    def ajustar(self, X, exogenas=None, seleccion=None) -> "SARIMAFuncional":
+        """El de `SARIMAFuncional`, con ValueError si el optimizador no termina.
+
+        Parámetros
+        ----------
+        Los de `SARIMAFuncional.ajustar`.
+
+        Restricciones
+        -------------
+        - ValueError si no converge: un óptimo a medias cambia al volver a ejecutar.
+        """
+        super().ajustar(X, exogenas, seleccion)
+        if not self.convergio_:
+            raise ValueError("El ajuste no convergió.")
+        return self
+
+
+def _candidato(dominio, operadores: str, c) -> SARIMAFuncional:
+    """Modelo sin ajustar de un candidato de `seleccionar_sarima`.
+
+    Parámetros
+    ----------
+    dominio : Dominio
+        Grilla y pesos de cuadratura.
+    operadores : str
+        Forma de los operadores.
+    c : tuple
+        (componentes, orden, estacional).
+
+    Devuelve
+    --------
+    SARIMAFuncional
+        Listo para `ajustar`.
+
+    Restricciones
+    -------------
+    - Función del módulo, para poder enviarla a otro proceso.
+    """
+    return _QueConverge(dominio, c[1], c[2], c[0], operadores)
+
+
+def seleccionar_sarima(X, tau, ordenes=((1, 0, 0), (1, 0, 1), (2, 0, 1), (1, 1, 1)),
+                       estacionales=((1, 0, 0, 7), (1, 0, 1, 7), (0, 1, 1, 7), (1, 1, 1, 7)),
+                       componentes=range(1, 9), k_ordenes: int | None = None,
                        operadores: str = "completo", frac_val: float = 0.2, *, pliegues: int = 1,
-                       h_val=1, pliegue=None, exogenas=None) -> tuple[dict, "Seleccion"]:
-    """Elige componentes y órdenes por RMSE_F en validación hacia adelante.
+                       h_val=1, pliegue=None, exogenas=None,
+                       procesos: int | None = None) -> tuple[dict, Seleccion]:
+    """Elige órdenes y componentes por RMSE_F en validación hacia adelante.
+
+    Con `k_ordenes` lo hace en dos pasos: primero los órdenes, todos con `k_ordenes` componentes, y
+    después las componentes con los órdenes elegidos. Probar todas las combinaciones es más
+    completo, pero mucho más lento.
 
     Con lo que devuelve, `SARIMAFuncional(dominio, **elegido).ajustar(X, seleccion=seleccion)`
     arma el modelo.
@@ -513,8 +564,10 @@ def seleccionar_sarima(X, tau, ordenes=((1, 0, 0), (1, 0, 1), (0, 1, 1)),
         Órdenes regulares a probar.
     estacionales : iterable de (P, D, Q, s)
         Órdenes estacionales a probar.
-    componentes : iterable de int, por defecto (1, 2, 3, 4)
+    componentes : iterable de int, por defecto 1 a 8
         Valores de k a probar.
+    k_ordenes : int o None, por defecto None
+        Componentes con que se comparan los órdenes; None prueba todas las combinaciones.
     operadores : {"completo", "diagonal"}, por defecto 'completo'
         Forma de los operadores.
     frac_val : float, por defecto 0.2
@@ -527,6 +580,8 @@ def seleccionar_sarima(X, tau, ordenes=((1, 0, 0), (1, 0, 1), (0, 1, 1)),
         `pliegue(a)` devuelve la corrección (n, G) que se suma a X en el bloque que empieza en a.
     exogenas : pd.DataFrame o array-like (T, q) o None, por defecto None
         Exógenas de los mismos días que X; pasarlas también al ajustar el elegido.
+    procesos : int o None, por defecto None
+        Candidatos que se prueban a la vez; None, de a uno.
 
     Devuelve
     --------
@@ -536,12 +591,20 @@ def seleccionar_sarima(X, tau, ordenes=((1, 0, 0), (1, 0, 1), (0, 1, 1)),
     Restricciones
     -------------
     - Sólo debe recibir curvas de entrenamiento: con filas de prueba habría look-ahead.
-    - ValueError si ningún candidato es ajustable. El costo crece con el número de combinaciones.
+    - Los candidatos cuyo ajuste no converge se descartan; ValueError si no queda ninguno.
     """
     dom = como_dominio(tau)
-    cands = [(int(k), *_ordenes(o, e)) for o, e, k in
-             itertools.product(ordenes, estacionales, componentes)]
-    (k, o, e), sel = seleccionar_por_validacion(
-        X, dom, lambda c: SARIMAFuncional(dom, c[1], c[2], c[0], operadores), cands, "prediccion",
-        ("componentes", "orden", "estacional"), frac_val, pliegues, h_val, pliegue, exogenas)
+    elegir = lambda cands: seleccionar_por_validacion(
+        X, dom, partial(_candidato, dom, operadores), cands, "prediccion",
+        ("componentes", "orden", "estacional"), frac_val, pliegues, h_val, pliegue, exogenas, procesos)
+    pares = [_ordenes(o, e) for o, e in itertools.product(ordenes, estacionales)]
+    ks = [int(k) for k in componentes]
+    if k_ordenes is None:
+        (k, o, e), sel = elegir([(k, *par) for par in pares for k in ks])
+    else:
+        (_, o, e), previa = elegir([(int(k_ordenes), *par) for par in pares])
+        (k, o, e), sel = elegir([(k, o, e) for k in ks])
+        errores = {**previa.errores, **sel.errores}
+        sel = Seleccion.de_validacion("prediccion", (k, o, e), errores, list(errores), sel.validacion,
+                                      sel.parametros)
     return {"orden": o, "estacional": e, "componentes": k, "operadores": operadores}, sel

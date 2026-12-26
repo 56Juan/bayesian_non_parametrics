@@ -12,7 +12,6 @@ from model_times_series_fd.models.persistencia import Ingenuo
 from model_times_series_fd.pipelines.etapas import (CorreccionSemanal, estacionalidad_semanal,
                                                     evaluar_modelos)
 from model_times_series_fd.pipelines.pronostico import pronostico_modelo
-from model_times_series_fd.pipelines.rodante import pronostico_rodante
 from model_times_series_fd.utils.quadrature import Dominio
 
 G = 12
@@ -98,29 +97,6 @@ def test_media_semanal_por_bloque_y_sin_mirar_adelante():
     lo, _ = limites_banda(E, 0.95, fuera_de_muestra=True)
     p, li, _ = ev["pronosticos"][("b", 1, "puntual")]
     assert np.allclose(li - p, lo)
-
-
-def test_rodante_con_validacion_no_usa_el_futuro():
-    X = far(120) + (np.arange(120) % 7)[:, None]
-    u = pd.date_range("2024-01-01", periods=120)
-    kw = dict(ventana=70, horizontes=(1, 2), desestacionalizar=True, calibracion="validacion",
-              opciones_calibracion={"frac_val": 0.4, "pliegues": 2})
-    cons = {"b": lambda: FARBosq(DOM, [1], 2), "ko": MODELOS["ko"]}
-    a = pronostico_rodante(cons, X, u, **kw)
-    Y = X.copy()
-    Y[100:] += 50
-    b = pronostico_rodante(cons, Y, u, **kw)
-    k = 100 - a["i_ini"]
-    for clave, v in a["pronosticos"].items():
-        for p, q in zip(v, b["pronosticos"][clave]):
-            assert np.isfinite(p).all() and np.array_equal(p[:k + 1], q[:k + 1])
-    # el día 90 a h = 1, a mano
-    W, uw = X[20:90], u[20:90]
-    S = estacionalidad_semanal(W, uw, 70)
-    m = FARBosq(DOM, [1], 2).ajustar(W - S)
-    E = m.residuos_validacion(1, 0.4, 2, CorreccionSemanal(W, uw, 70))
-    _, li, _ = m.intervalos((W - S)[-1:], residuos=E, calibracion="validacion")
-    assert np.allclose(a["pronosticos"][("b", 1, "puntual")][1][90 - a["i_ini"]], li[0] + S[70 % 7])
 
 
 # ---------- NaN ----------

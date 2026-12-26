@@ -12,10 +12,9 @@ from model_times_series_fd.models.far.far_bosq import FARBosq
 from model_times_series_fd.models.far.far_ko import FactoresPredictivos
 from model_times_series_fd.models.persistencia import Ingenuo
 from model_times_series_fd.models.sarima_funcional import SARIMAFuncional
-from model_times_series_fd.pipelines.etapas import (describir_modelo, evaluar_en_original,
-                                                    evaluar_modelos, filtrar_dias,
-                                                    mejores_por_validacion, pruebas_dm, representar,
-                                                    resumen_por_horizonte, separar_errores,
+from model_times_series_fd.pipelines.etapas import (describir_modelo, evaluar_modelos,
+                                                    mejores_por_validacion, metricas_en_ventanas,
+                                                    pruebas_dm, representar, separar_errores,
                                                     tabla_metricas, unir_bases)
 from model_times_series_fd.utils.quadrature import Dominio
 
@@ -48,8 +47,8 @@ def test_dm_y_tabla_contra_lo_observado(evs):
         L = {m: (objetivo - p[m]) ** 2 @ DOM.w for m in p}
         d = pruebas_dm(ev, "bosq", ["ko"], observado=obs).set_index("h").loc[1]
         assert np.allclose((d["dm"], d["p_valor"]), diebold_mariano(L["bosq"], L["ko"], 1))
-        r = resumen_por_horizonte(ev, tabla="tabla_observado" if obs else "tabla").loc[(1, "bosq")]
-        assert np.isclose(r["rmse_f"], rmse_f(objetivo, p["bosq"], DOM))
+        t = ev["tabla_observado" if obs else "tabla"].set_index(["modelo", "h", "banda"])
+        assert np.isclose(t.loc[("bosq", 1, "puntual"), "rmse_f"], rmse_f(objetivo, p["bosq"], DOM))
 
 
 def test_sin_observado_avisa(evs):
@@ -71,8 +70,6 @@ def test_unir_bases_compara_contra_la_misma_serie(evs):
     d = pruebas_dm(ev, "bosq|bspline", ["bosq|fourier"])
     L = [((Y[I:] - e[b]["pronosticos"][("bosq", 2, "puntual")][0]) ** 2) @ DOM.w for b in ("bspline", "fourier")]
     assert np.isclose(d.set_index("h").loc[2, "dm"], diebold_mariano(*L, 2)[0])
-    r = resumen_por_horizonte(ev, relativo_a="persistencia|fourier")
-    assert np.isclose(r.loc[(1, "persistencia|fourier"), "rmse_f/persistencia|fourier"], 1)
     otra = {**e["fourier"], "obs_observado": e["fourier"]["obs_observado"] + 1}
     with pytest.raises(ValueError, match="comparten"):
         unir_bases({"a": e["bspline"], "b": otra}, DOM)
@@ -94,6 +91,24 @@ def test_tabla_metricas_separa_base_y_modelo(evs):
         assert np.isclose(f[m], o[m]), m
     _, li, ls = e["fourier"]["pronosticos"][("bosq", 2, "simultaneo")]
     assert np.isclose(f["picp_simultaneo"], picp_simultaneo(e["fourier"]["obs"], li, ls))
+
+
+def test_metricas_en_ventanas(evs):
+    Y, e = evs
+    n, U, nombre = T - I, pd.date_range("2024-01-01", periods=T), "bosq|fourier"
+    v = metricas_en_ventanas(e, [nombre, "persistencia|bspline"], U, DOM, w=30, h=2, nivel=0.9)
+    f = v.loc[nombre]
+    assert len(f) == n - 30 + 1 and len(v) == 2 * len(f)                # días 1 a 30, 2 a 31, ...
+    assert list(f["desde"][:2]) == [U[I], U[I + 1]] and list(f.index[:2]) == [U[I + 29], U[I + 30]]
+    assert f.index[-1] == U[-1]
+    p, li, ls = e["fourier"]["pronosticos"][("bosq", 2, "puntual")]
+    assert np.isclose(f["error_total"].iloc[1], rmse_f(Y[I + 1:I + 31], p[1:31], DOM))
+    assert np.isclose(f["picp"].iloc[1], picp(e["fourier"]["obs"][1:31], li[1:31], ls[1:31]))
+    toda = metricas_en_ventanas(e, [nombre], U, DOM, w=n, h=2, nivel=0.9).iloc[0].drop("desde")
+    t = tabla_metricas(e, DOM, nivel=0.9).loc[(2, "bosq", "fourier")]
+    assert np.allclose(toda.astype(float), t[toda.index])               # toda la prueba: el valor de la tabla
+    with pytest.raises(ValueError):
+        metricas_en_ventanas(e, [nombre], U, DOM, w=n + 1)
 
 
 def test_describir_modelo():
@@ -136,20 +151,3 @@ def test_separar_errores(evs):
     assert np.isnan(s.loc[(2, "bosq", "mae_f"), "prop_base"])
     with pytest.raises(ValueError):
         separar_errores(ev, DOM, banda="otra")
-
-
-def test_escala_original(evs):
-    Y, e = evs                                           # Y hace de log de una serie positiva
-    ev = e["bspline"]
-    o = evaluar_en_original(ev, DOM, "log", 0.9, 20)
-    k = ("bosq", 1, "puntual")
-    assert np.allclose(o["obs_observado"], np.exp(Y[I:])) and o["i_ini"] == I
-    t = o["tabla_observado"].set_index(["modelo", "h", "banda"]).loc[k]
-    p, li, ls = (np.exp(a) for a in ev["pronosticos"][k])
-    assert np.isclose(t["rmse_f"], rmse_f(np.exp(Y[I:]), p, DOM))
-    assert np.isclose(t["picp"], picp(Y[I:], *ev["pronosticos"][k][1:]))
-    assert (o["pronosticos"][k][1] > 0).all() and o["ventanas"] is not None
-    c = np.arange(T - I) % 2 == 0
-    assert evaluar_en_original(filtrar_dias(ev, c, DOM, 0.9), DOM)["obs"].shape[0] == c.sum()
-    igual = evaluar_en_original(ev, DOM, None, 0.9, 20)
-    pd.testing.assert_frame_equal(igual["tabla"], ev["tabla"])

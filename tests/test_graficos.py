@@ -8,10 +8,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from model_times_series_fd.graphics import (bosq, cca, descriptivo, etapas, ko, rodante)
+from model_times_series_fd.graphics import descriptivo, etapas, rodante
 from model_times_series_fd.models.far.far_bosq import FARBosq
-from model_times_series_fd.models.far.far_cca import FARCanonico, seleccionar_canonico
-from model_times_series_fd.models.far.far_ko import FactoresPredictivos, seleccionar_factores
+from model_times_series_fd.models.far.far_ko import FactoresPredictivos
 from model_times_series_fd.models.persistencia import Ingenuo
 from model_times_series_fd.pipelines.etapas import comparar_bases, evaluar_modelos
 from model_times_series_fd.utils.quadrature import Dominio
@@ -62,15 +61,10 @@ def test_descriptivo():
     descriptivo.histogramas(df[["b"]], log=True, metodo="mad")
 
 
-def test_rodante(X):
+def test_nivel_y_perfil(X):
     ax = rodante.nivel_en_el_tiempo(X, DOM.tau, U, np.arange(T) < 3, ventana=7)
     assert dibuja(ax, X @ DOM.w)
     assert dibuja(rodante.perfil_intradia(X, DOM.tau), X.mean(axis=0))
-    ax = rodante.autocorrelacion_nivel(X, DOM.tau, 5)
-    y = X @ DOM.w - (X @ DOM.w).mean()
-    assert np.isclose(ax.patches[0].get_height(), y[1:] @ y[:-1] / (y @ y))
-    axes = rodante.distribucion_valores(X - 10)
-    assert "no definido" in axes[1].get_title()
 
 
 def test_etapas_de_evaluacion(X, ev):
@@ -78,15 +72,9 @@ def test_etapas_de_evaluacion(X, ev):
     ax = etapas.error_por_K(comparar_bases(X[:I], DOM, (3, 5), bases=("fourier", "bspline")))
     assert all(float(k).is_integer() for k in ax.get_xticks())                 # K es entero
     etapas.nucleo(FARBosq(DOM, [1], 2).ajustar(X[:I]), ponderar=True)
-    etapas.metricas_por_horizonte(ev)
     pred = ev["pronosticos"][("bosq", 1, "puntual")][0]
     ax = etapas.pronostico_en_secuencia(ev, "bosq", U, DOM.tau, dias=3, desde=2)
     assert dibuja(ax, X[I + 2:I + 5].ravel()) and dibuja(ax, pred[2:5].ravel())
-    v = ev["ventanas"]
-    v = v[(v.modelo == "bosq") & (v.h == 1) & (v.banda == "puntual")]
-    assert dibuja(etapas.metrica_en_ventanas(ev, ["bosq"], U), v["rmse_f"])
-    P = ev["perdidas"]
-    assert dibuja(etapas.perdida_acumulada(ev, "bosq", ["ko"], U), np.cumsum(P[("bosq", 1)] - P[("ko", 1)]))
 
 
 def test_serie_funcional(X):
@@ -114,33 +102,23 @@ def test_mapa_y_reparto_del_error():
     for a, primero in (("mejor", "1.00"), ("persistencia", "0.50")):
         ax = etapas.mapa_metricas(t, sin, "relativo", relativo_a=a, decimales=2)
         assert ax[0].texts[0].get_text() == primero
-    ax = etapas.error_base_y_modelo(t, orden, 1, limite=1.2)
+    for c, parte in (("error_base", 0.25), ("error_modelo", 0.75), ("error_total", 1.0)):
+        t[c] = t["relativo"] * np.sqrt(parte)
+    nombres = {"FAR|splinet": "FAR de Bosq, rezago 1, 2 componentes, base splinets (K = 9)"}
+    ax = etapas.error_base_y_modelo(t, orden, 1, limite=1.2, etiquetas=nombres)
+    assert len(ax) == 2                                                 # una base por panel
     anchos = [b.get_width() for b in ax[0].patches]
-    assert np.allclose(anchos, [0.25, 0.0625, 1.0, 0.75, 0.1875, 3.0])
-    assert "llega a 4.0" in ax[0].texts[2].get_text()
+    assert np.allclose(anchos, [0.25, 0.0625, 1.0, 0.75, 0.1875, 0.2])   # la última se corta en 1.2
+    textos = [x.get_text() for x in ax[0].texts]
+    assert {"sigue hasta 4.0000", "25.0000 %", "75.0000 %", "0.2500", "0.4330", "0.5000"} <= set(textos)
+    assert [x.get_text() for x in ax[0].texts if x.get_fontweight() == "bold"] == ["base", "modelo", "total", "0.5000"]
+    assert [e.get_text() for e in ax[0].get_yticklabels()][1] == "FAR de Bosq, rezago 1, 2 componentes"
 
 
-def test_error_en_el_tiempo():
-    fechas = pd.date_range("2024-01-01", periods=70)
-    ev = {"i_ini": 10, "perdidas": {("a", 1): np.arange(60.0)}}
-    y = etapas.error_en_el_tiempo(ev, ["a"], fechas).lines[0].get_ydata()
-    assert np.allclose(y, [np.sqrt(np.arange(21).mean()), np.sqrt(np.arange(21, 50).mean()),
-                           np.sqrt(np.arange(50, 60).mean())])
-
-
-def test_diagnostico_de_los_far(X):
-    m = FARBosq(DOM, [1], max_componentes=5).ajustar(X[:I])
-    err = m.seleccion_.errores
-    assert dibuja(bosq.curva_validacion({"Bosq_1": err}, K=5), list(err.values()))
-    axes = bosq.espectro_fpca({"": m.autovalores_}, varianza=0.95)
-    assert len(axes[0].lines) >= 1
-    _, s = seleccionar_factores(X[:I], DOM, (1, 2), (1e-2, 1.0))
-    ko.mapa_validacion(s, elegido=(1, 1.0), rango=2)
-    k = FactoresPredictivos(DOM, 2, 1e-2, [1, 2]).ajustar(X[:I])
-    assert dibuja(ko.factores(k)[-1], k.cargas_[0])
-    _, s = seleccionar_canonico(X[:I], DOM, (1, 2), (1e-2, 1.0))
-    cca.mapa_validacion(s.errores, elegido=(1, 1.0))
-    c = FARCanonico(DOM, 2, 1e-2, [1, 2]).ajustar(X[:I])
-    cca.correlaciones(c)
-    cca.pesos(c)
-    assert dibuja(cca.cargas(c), c.cargas_[1])
+def test_serie_de_metricas():
+    fechas = pd.date_range("2024-01-30", periods=5)
+    t = pd.DataFrame({"mae": np.arange(10.0), "picp": 0.9}, pd.MultiIndex.from_product(
+        [("a", "b"), fechas], names=["modelo", "hasta"]))
+    ax = etapas.serie_de_metricas(t, {"MAE": "mae", "cobertura": "picp"}, ["b"], nominal={"picp": 0.95})
+    assert len(ax) == 2 and len(ax[0].lines) == 1 and len(ax[1].lines) == 2
+    assert np.allclose(ax[0].lines[0].get_ydata(), np.arange(5.0, 10.0))

@@ -5,7 +5,7 @@ from model_times_series_fd.fit.metricas import (
     METRICAS_A, METRICAS_B, evaluar, mpiw, picp, picp_simultaneo, rmse_f)
 from model_times_series_fd.models.far.comun import bloques_de_validacion, validar_por_prediccion
 from model_times_series_fd.models.far.far_bosq import (
-    FARBosq, ajustar_bosq, componentes_por_varianza)
+    FARBosq, componentes_por_varianza)
 
 TAU = np.linspace(0, 1, 101)
 K = 4
@@ -171,7 +171,7 @@ def test_modo_varianza_explicada(datos):
 
 def test_modo_prediccion_coincide_con_validar_por_prediccion():
     X, _ = simular(1500, seed=3)
-    m = ajustar_bosq(X, TAU, 1, "prediccion", max_componentes=8)
+    m = FARBosq(TAU, 1, "prediccion", max_componentes=8).ajustar(X)
     d, errores = validar_por_prediccion(X, TAU, lambda c: FARBosq(TAU, 1, c), range(1, 9))
     assert m.d_ == d and 3 <= m.d_ <= 4
     s = m.seleccion_

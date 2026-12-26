@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 
 from model_times_series_fd.analisis import (a_curvas, a_escala_original, a_reloj_local,
-                                            cargar_conjunto, columnas_activas, fraccion_faltante,
+                                            cargar_conjunto, fraccion_faltante,
                                             huecos, imputar_pchip, imputar_vecinos, logaritmo,
                                             particion, resumen_atipicos, resumen_por_dia,
                                             revisar_curvas, seleccionar, transformar)
@@ -116,7 +116,6 @@ def test_atipicos_y_seleccion():
     df.loc["2024-01-03", "z"] = 0.0                      # un día en cero
     df.iloc[7, 0] = 1e4
     assert resumen_atipicos(df).loc["y", "n_atipicos"] == 1
-    assert columnas_activas(df) == ["y"]
     s = seleccionar(df, "2024-01-02", "2024-01-03", ["y"])
     assert len(s) == 48 and list(s.columns) == ["y"]
 

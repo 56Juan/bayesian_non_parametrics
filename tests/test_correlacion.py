@@ -9,9 +9,9 @@ import pandas as pd
 import pytest
 
 from model_times_series_fd.analisis.correlacion import (autocorrelacion, autocorrelacion_parcial,
-                                                        banda_facf, caracteristicas,
+                                                        banda_facf,
                                                         correlacion_rezagada, facf, fpacf,
-                                                        resumenes_diarios, rezagos_candidatos)
+                                                        resumenes_diarios)
 from model_times_series_fd.graphics import correlacion as graf
 from model_times_series_fd.utils.quadrature import Dominio
 
@@ -104,18 +104,6 @@ def test_validaciones():
               lambda: banda_facf(X, DOM, 1.0), lambda: autocorrelacion(np.ones(9), 2)):
         with pytest.raises(ValueError):
             f()
-
-
-def test_caracteristicas_y_candidatos():
-    T = 730
-    u = pd.date_range("2024-01-01", periods=T)
-    X = far(T, {}) * 0.1 + (u.dayofweek.to_numpy() >= 5)[:, None] * 3.0
-    c = caracteristicas(X, DOM, u)
-    assert c["dias"] == T and c["var_semanal"] > 0.9 and c["var_mensual"] < 0.1
-    t = rezagos_candidatos(far(1500, {7: 0.6}), DOM, 10, 3)
-    assert t.loc[7, ["escalar", "funcional"]].all()
-    assert t["fpacf"].idxmax() == 7 and t["fpacf"].drop(7).max() < t.loc[7, "fpacf"] / 4
-    assert not t.loc[8:, "funcional"].any()                       # sobre el orden real, bajo la banda
 
 
 def test_graficos():

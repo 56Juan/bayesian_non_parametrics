@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from model_times_series_fd.fit.metricas import evaluar, mpiw, rmse_f
-from model_times_series_fd.models.far.far_bosq import FARBosq, ajustar_bosq
+from model_times_series_fd.models.far.far_bosq import FARBosq
 from model_times_series_fd.models.far.far_ko import FactoresPredictivos
 from model_times_series_fd.utils.quadrature import Dominio, como_dominio, pesos_normalizados
 
@@ -66,7 +66,7 @@ def test_ponderar_cambia_el_ajuste():
 def test_selectores_aceptan_dominio():
     X = curvas()
     d = Dominio(TAU, V)
-    m = ajustar_bosq(X, d, [1, 2], "prediccion", max_componentes=2)
+    m = FARBosq(d, [1, 2], "prediccion", max_componentes=2).ajustar(X)
     assert m.d_ in (1, 2) and m.dominio is d
 
 

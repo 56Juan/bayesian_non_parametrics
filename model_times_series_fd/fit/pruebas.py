@@ -8,7 +8,6 @@ residuos).
 Funciones
 ---------
 - `diebold_mariano(perdida_a, perdida_b, ...)`: prueba la igualdad de precisión de dos pronósticos.
-- `ljung_box(x, ...)`: prueba la autocorrelación de una serie escalar.
 """
 
 from __future__ import annotations
@@ -16,7 +15,7 @@ from __future__ import annotations
 import numpy as np
 from scipy import stats
 
-__all__ = ["diebold_mariano", "ljung_box"]
+__all__ = ["diebold_mariano"]
 
 
 def diebold_mariano(perdida_a, perdida_b, h: int = 1, nucleo: str = "uniforme") -> tuple[float, float]:
@@ -88,39 +87,3 @@ def diebold_mariano(perdida_a, perdida_b, h: int = 1, nucleo: str = "uniforme") 
         return float("nan"), float("nan")
     est = d.mean() / np.sqrt(v / n) * np.sqrt((n + 1 - 2 * h + h * (h - 1) / n) / n)
     return float(est), float(2 * stats.t.sf(abs(est), n - 1))
-
-
-def ljung_box(x, rezagos: int = 10) -> tuple[float, float]:
-    """Prueba de Ljung-Box de autocorrelación de una serie escalar.
-
-    La hipótesis nula es que las primeras `rezagos` autocorrelaciones son cero. Se aplica a
-    resúmenes de los residuos (nivel, norma).
-
-    Parámetros
-    ----------
-    x : array-like (n,)
-        Serie en orden temporal; se centra internamente.
-    rezagos : int, por defecto 10
-        Número de autocorrelaciones que se prueban a la vez.
-
-    Devuelve
-    --------
-    tuple[float, float]
-        (Q, p-valor), con una ji-cuadrado de `rezagos` grados de libertad.
-
-    Restricciones
-    -------------
-    - 1 <= rezagos <= n - 1 (ValueError).
-    - No descuenta grados de libertad por los parámetros estimados del modelo.
-    - Una serie constante o con NaN da un resultado NaN.
-    """
-    x = np.asarray(x, dtype=float)
-    x = x - x.mean()
-    n = x.size
-    if rezagos < 1 or rezagos >= n:
-        raise ValueError("rezagos debe estar entre 1 y n - 1.")
-    den = float(x @ x)
-    k = np.arange(1, rezagos + 1)
-    rho = np.array([x[j:] @ x[:-j] / den for j in k])
-    Q = n * (n + 2) * np.sum(rho**2 / (n - k))
-    return float(Q), float(stats.chi2.sf(Q, rezagos))

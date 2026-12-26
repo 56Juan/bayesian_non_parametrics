@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from model_times_series_fd.fit.pruebas import diebold_mariano, ljung_box
+from model_times_series_fd.fit.pruebas import diebold_mariano
 from model_times_series_fd.models.far.far_bosq import FARBosq
 from model_times_series_fd.models.far.far_ko import FactoresPredictivos, seleccionar_factores
 from model_times_series_fd.models.persistencia import Ingenuo
@@ -12,8 +12,7 @@ from model_times_series_fd.pipelines.etapas import (comparar_bases, construir_ba
                                                     guardar_pronosticos,
                                                     estacionalidad_semanal, nivel_wavelet,
                                                     evaluar_modelos, guardar_configuracion,
-                                                    ljung_box_residuos, pruebas_dm, representar,
-                                                    resumen_por_horizonte, unir_evaluaciones)
+                                                    pruebas_dm, representar)
 from model_times_series_fd.utils.quadrature import Dominio
 
 G = 24
@@ -121,13 +120,8 @@ def test_evaluar_modelos_alinea_y_suma_la_estacionalidad():
                           w=None, estacional=S)
     esperado = S[i_ini:] + (X - S)[i_ini - 1:-1]
     assert np.allclose(ev2["pronosticos"][("persistencia_dsem", 1, "puntual")][0], esperado)
-    juntas = unir_evaluaciones(ev, ev2)
-    assert len(juntas["tabla"]) == n_filas + 2
-    r = resumen_por_horizonte(juntas)
-    assert np.allclose(r.loc[(1, "persistencia"), "rmse_f/persistencia"], 1.0)
-    dm = pruebas_dm(juntas, "KO")
-    assert set(dm.rival) == {"persistencia", "semanal", "bosq", "persistencia_dsem"}
-    assert len(dm) == 4 + 3                               # h = 1: 4 rivales; h = 3: 3
+    dm = pruebas_dm(ev, "KO")
+    assert set(dm.rival) == {"persistencia", "semanal", "bosq"} and len(dm) == 3 * 2
 
 
 def test_estacionalidad_semanal_solo_usa_entrenamiento():
@@ -150,17 +144,6 @@ def test_diebold_mariano():
     est, p = diebold_mariano(0.5 * a, b, 3)
     assert est < 0 and p < 1e-6
     assert np.isnan(diebold_mariano(a, a, 1)[0])
-
-
-def test_ljung_box_distingue_ruido_de_ar():
-    rng = np.random.default_rng(1)
-    e = rng.normal(size=600)
-    x = np.zeros(600)
-    for i in range(1, 600):
-        x[i] = 0.5 * x[i - 1] + e[i]
-    assert ljung_box(e, 10)[1] > 0.01 and ljung_box(x, 10)[1] < 1e-6
-    t = ljung_box_residuos(np.outer(x, np.ones(G)), DOM, rezagos=(5,))
-    assert t.set_index("serie").loc["nivel", "p_valor"] < 1e-6
 
 
 def test_guardar_configuracion(tmp_path):
@@ -202,38 +185,21 @@ def test_graficos_nuevos_no_fallan():
     graf.perfil_semanal(X, DOM.tau, u, 40)
     graf.funciones_base(b)
     graf.reconstruccion_dias(X, Xs, DOM.tau, u, 40, inc)
-    graf.error_por_tau({"ent": X[:40] - Xs[:40], "prueba": X[40:] - Xs[40:]}, DOM.tau)
-    graf.coeficientes_en_tiempo(b.coeficientes(X), u, 40)
-    graf.residuos_por_tau(X[1:] - X[:-1], DOM.tau)
     plt.close("all")
 
 
-def test_evaluar_contra_lo_observado_y_un_solo_denominador():
+def test_evaluar_contra_lo_observado():
     X = far1(260)
     i_ini = 200
     O = X + 0.1 * np.random.default_rng(1).normal(size=X.shape)        # observado sin representar
     u = pd.date_range("2020-01-01", periods=len(X), freq="D")
     S = estacionalidad_semanal(X, u, i_ini)
-    ref = referencias(X[:i_ini])
     rd = {k + "_dsem": v for k, v in referencias((X - S)[:i_ini]).items() if k != "semanal"}
-    ev = unir_evaluaciones(
-        evaluar_modelos(ref, X, i_ini, DOM, w=None, observado=O),
-        evaluar_modelos(rd, X, i_ini, DOM, w=None, estacional=S, observado=O))
+    ev = evaluar_modelos(rd, X, i_ini, DOM, w=None, estacional=S, observado=O)
     pred = ev["pronosticos"][("bosq_dsem", 1, "puntual")][0]
     assert np.allclose(ev["perdidas_observado"][("bosq_dsem", 1)], (O[i_ini:] - pred) ** 2 @ DOM.w)
     t, to = (e.set_index(["modelo", "banda"]).rmse_f for e in (ev["tabla"], ev["tabla_observado"]))
-    assert not np.isclose(t[("bosq", "puntual")], to[("bosq", "puntual")])
-    r = resumen_por_horizonte(ev)
-    assert np.isclose(r.loc[(1, "persistencia"), "rmse_f/persistencia"], 1.0)
-    assert np.isclose(r.loc[(1, "bosq_dsem"), "rmse_f/persistencia"],
-                      t[("bosq_dsem", "puntual")] / t[("persistencia", "puntual")])
-    assert np.isclose(r.loc[(1, "bosq"), "rmse_f/persistencia"],
-                      t[("bosq", "puntual")] / t[("persistencia", "puntual")])
-    ro = resumen_por_horizonte(ev, tabla="tabla_observado")
-    assert np.isclose(ro.loc[(1, "bosq"), "rmse_f"], to[("bosq", "puntual")])
-    with pytest.raises(ValueError):
-        unir_evaluaciones(evaluar_modelos(ref, X, i_ini, DOM, w=None),
-                          evaluar_modelos(rd, X, i_ini, DOM, w=None, estacional=S, observado=O))
+    assert not np.isclose(t[("bosq_dsem", "puntual")], to[("bosq_dsem", "puntual")])
 
 
 def test_correccion_semanal_por_pliegue_sin_fuga():
@@ -292,33 +258,6 @@ def test_validacion_con_varios_h_promedia_los_rmse():
     assert m.seleccion_.validacion["h_val"] == (1, 2)
     with pytest.raises(ValueError):
         FARBosq(DOM, 1, h_val=(0, 1))
-
-
-def test_elegir_principales_por_parsimonia_dentro_del_margen():
-    from model_times_series_fd.pipelines.etapas import elegir_principales
-
-    s = pd.DataFrame({"modelo": ["A1", "A17", "B1", "B2"], "familia": ["a", "a", "b", "b"],
-                      "rezagos": ["[1]", "[1, 7]", [1], [1]], "d": [5, 3, 8, 2],
-                      "rmse_val": [1.004, 1.000, 2.0, 2.009]})
-    assert elegir_principales(s) == ({"a": "A17", "b": "B1"}, "A17")
-    assert elegir_principales(s, 0.005) == ({"a": "A1", "b": "B2"}, "A1")
-
-
-def test_filtrar_dias_recalcula_sobre_los_conservados():
-    from model_times_series_fd.fit.metricas import rmse_f
-    from model_times_series_fd.pipelines.etapas import filtrar_dias
-
-    X = far1(260)
-    ev = evaluar_modelos(referencias(X[:200]), X, 200, DOM, w=None, observado=X + 0.1)
-    c = np.arange(60) % 5 != 0
-    f = filtrar_dias(ev, c, DOM)
-    pred = ev["pronosticos"][("bosq", 1, "puntual")][0]
-    t = f["tabla"].set_index(["modelo", "h", "banda"])
-    assert np.isclose(t.loc[("bosq", 1, "puntual"), "rmse_f"], rmse_f(X[200:][c], pred[c], DOM))
-    assert np.isclose(np.sqrt(f["perdidas"][("bosq", 1)].mean()), rmse_f(X[200:][c], pred[c], DOM))
-    assert f["tabla_observado"].shape == ev["tabla_observado"].shape
-    with pytest.raises(ValueError):
-        filtrar_dias(ev, c[:-1], DOM)
 
 
 def test_feriados_chile():

@@ -26,7 +26,6 @@ b = v_j / sqrt(lambda_j) en el bloque del rezago y a = sum_l A_i[l, j] sqrt(lamb
 
 Funciones
 ---------
-- `ajustar_bosq(X, dominio, ...)`: construye y ajusta un `FARBosq` en un paso.
 
 Clases
 ------
@@ -50,7 +49,7 @@ from ..comun import (ModeloFAR, bloques_de_validacion, criterio_componentes, cur
                      horizontes_validacion, seleccionar_por_validacion)
 from .seleccion import componentes_por_varianza
 
-__all__ = ["FARBosq", "ajustar_bosq"]
+__all__ = ["FARBosq"]
 
 
 class FARBosq(ModeloFAR):
@@ -557,36 +556,3 @@ class FARBosq(ModeloFAR):
         num = np.sum(R**2 * self.w, axis=1).sum()
         den = np.sum((X - self.mu_) ** 2 * self.w, axis=1).sum()
         return float(np.sqrt(num / den))
-
-
-def ajustar_bosq(X, dominio, rezagos=1, componentes="prediccion", exogenas=None,
-                 **validacion) -> FARBosq:
-    """Construye y ajusta un `FARBosq` en un paso.
-
-    Equivale a `FARBosq(dominio, rezagos, componentes, **validacion).ajustar(X, exogenas)`.
-
-    Parámetros
-    ----------
-    X : array-like (T, G)
-        Curvas ya representadas sobre la grilla de `dominio`, sólo entrenamiento.
-    dominio : Dominio o array-like (G,)
-        Grilla y pesos de cuadratura.
-    rezagos : int o iterable de int, por defecto 1
-        Rezagos del modelo: un entero p usa 1..p; una lista, sólo ésos.
-    componentes : int, float o "prediccion", por defecto 'prediccion'
-        Regla de truncamiento (ver `FARBosq`).
-    exogenas : pd.DataFrame o array-like (T, q) o None, por defecto None
-        Variables exógenas de los mismos días que X.
-    **validacion : dict
-        max_componentes, frac_val, pliegues, h_val y pliegue.
-
-    Devuelve
-    --------
-    FARBosq
-        Modelo ajustado.
-
-    Restricciones
-    -------------
-    - Las de `FARBosq` y `FARBosq.ajustar`.
-    """
-    return FARBosq(dominio, rezagos, componentes, **validacion).ajustar(X, exogenas)

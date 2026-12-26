@@ -6,9 +6,6 @@ Funciones
   y los días imputados.
 - `perfil_intradia(X, tau, ...)`: dibuja la media por τ de todos los días, con bandas 10–90 % y
   25–75 %.
-- `autocorrelacion_nivel(X, tau, ...)`: dibuja la autocorrelación del nivel ∫X_t, con la banda de
-  ruido blanco.
-- `distribucion_valores(X, ...)`: dibuja el histograma de todos los valores, crudo y en log.
 """
 
 from __future__ import annotations
@@ -19,8 +16,7 @@ import pandas as pd
 
 from ..utils.quadrature import pesos_normalizados
 
-__all__ = ["nivel_en_el_tiempo", "perfil_intradia", "autocorrelacion_nivel",
-           "distribucion_valores"]
+__all__ = ["nivel_en_el_tiempo", "perfil_intradia"]
 
 
 def nivel_en_el_tiempo(X, tau, unidades, incompleto=None, ventana: int = 365, ax=None):
@@ -96,74 +92,3 @@ def perfil_intradia(X, tau, ax=None):
     ax.set(xlabel="τ", title="perfil intradía")
     ax.legend(fontsize=8)
     return ax
-
-
-def autocorrelacion_nivel(X, tau, rezagos: int = 21, ax=None):
-    """Autocorrelación del nivel ∫X_t, con la banda ±1.96/√T.
-
-    Un pico en 7 sugiere el rezago semanal.
-
-    Parámetros
-    ----------
-    X : array-like (T, G)
-        Curvas en orden temporal, una por fila.
-    tau : array-like (G,)
-        Grilla de τ para el eje.
-    rezagos : int, por defecto 21
-        Mayor rezago a mostrar, en días.
-    ax : matplotlib.axes.Axes o None, por defecto None
-        Ejes donde dibujar; None crea una figura nueva.
-
-    Devuelve
-    --------
-    matplotlib.axes.Axes
-        Los ejes dibujados.
-
-    Restricciones
-    -------------
-    - rezagos < T, días contiguos y curvas sin NaN.
-    """
-    y = np.asarray(X, float) @ pesos_normalizados(tau)
-    y = y - y.mean()
-    acf = np.array([np.sum(y[k:] * y[:y.size - k]) for k in range(rezagos + 1)]) / np.sum(y * y)
-    ax = ax or plt.subplots(figsize=(6, 3.6))[1]
-    k = np.arange(1, rezagos + 1)
-    ax.bar(k, acf[1:], color=["C3" if j % 7 == 0 else "C0" for j in k])
-    ax.axhline(0, c="k", lw=0.6)
-    b = 1.96 / np.sqrt(y.size)
-    ax.axhspan(-b, b, color="0.8", alpha=0.5)
-    ax.set(xlabel="rezago (días)", title="autocorrelación del nivel (rojo: múltiplos de 7)")
-    return ax
-
-
-def distribucion_valores(X, axes=None, bins: int = 80):
-    """Histograma de todos los valores, crudo y en log: asimetría y escala.
-
-    Parámetros
-    ----------
-    X : array-like (T, G)
-        Curvas; se juntan todos los puntos.
-    axes : arreglo de 2 Axes o None, por defecto None
-        Ejes donde dibujar; None crea una figura nueva.
-    bins : int, por defecto 80
-        Número de barras.
-
-    Devuelve
-    --------
-    arreglo de matplotlib.axes.Axes
-        Los ejes dibujados.
-
-    Restricciones
-    -------------
-    - El panel en log sólo se dibuja si todos los valores son positivos (un NaN también lo impide).
-    """
-    v = np.asarray(X, float).ravel()
-    axes = axes if axes is not None else plt.subplots(1, 2, figsize=(12, 3.4))[1]
-    axes[0].hist(v, bins=bins, color="C0")
-    axes[0].set_title("valores, escala cruda")
-    if np.all(v > 0):
-        axes[1].hist(np.log(v), bins=bins, color="C1")
-        axes[1].set_title("valores, escala log")
-    else:
-        axes[1].set_title("log no definido: hay valores ≤ 0")
-    return axes

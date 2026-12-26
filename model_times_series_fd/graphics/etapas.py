@@ -11,30 +11,19 @@ Funciones
   día de la semana.
 - `error_por_K(tabla, ...)`: dibuja el error de reconstrucción contra K, una línea por base.
 - `funciones_base(base, ...)`: dibuja las funciones de la base evaluadas en la grilla.
-- `error_por_tau(errores, tau, ...)`: dibuja el RMSE sobre los días para cada τ, una línea por
-  conjunto de errores.
 - `reconstruccion_dias(X, Xs, tau, unidades, i_ini, ...)`: dibuja la reconstrucción de tres días de
   prueba: error mediano, el peor y uno imputado.
 - `serie_funcional(X, Xs, tau, unidades, ...)`: dibuja la serie como curvas: días seguidos y todas
   las curvas juntas, coloreadas por fecha.
-- `coeficientes_en_tiempo(C, unidades, i_ini, ...)`: dibuja el mapa de calor día × coeficiente,
-  estandarizado con el entrenamiento.
-- `residuos_por_tau(R, tau, ...)`: dibuja la desviación estándar y la autocorrelación de los
-  residuos por τ.
 - `nucleo(modelo, ...)`: dibuja el núcleo ψ(τ, s) de un rezago.
-- `metricas_por_horizonte(ev, ...)`: dibuja una métrica de cada modelo relativa a una referencia,
-  en barras por h.
 - `mapa_metricas(tabla, orden, ...)`: dibuja una métrica de todos los modelos en todas las bases, un
   panel por h.
 - `error_base_y_modelo(tabla, orden, h, ...)`: dibuja el error cuadrático repartido entre la base y
   el modelo, un panel por base.
-- `error_en_el_tiempo(ev, modelos, unidades, ...)`: dibuja el error por mes o trimestre de la prueba.
 - `pronostico_en_secuencia(ev, modelo, unidades, tau, ...)`: dibuja días de prueba seguidos:
   observado, pronóstico y banda.
-- `metrica_en_ventanas(ev, modelos, unidades, ...)`: dibuja una métrica en ventanas móviles de la
-  prueba.
-- `perdida_acumulada(ev, modelo, rivales, unidades, ...)`: dibuja la pérdida acumulada del modelo
-  menos la de cada rival.
+- `serie_de_metricas(tabla, metricas, ...)`: dibuja cada métrica en ventanas móviles como serie de
+  tiempo, un panel por métrica.
 """
 
 from __future__ import annotations
@@ -44,16 +33,14 @@ import numpy as np
 import pandas as pd
 from matplotlib.collections import LineCollection
 from matplotlib.colors import LinearSegmentedColormap
-from matplotlib.dates import ConciseDateFormatter, DateFormatter, YearLocator, date2num
+from matplotlib.dates import AutoDateLocator, ConciseDateFormatter, DateFormatter, YearLocator, date2num
 from matplotlib.ticker import MaxNLocator
 
 from ..utils.quadrature import pesos_normalizados
 
 __all__ = ["curvas_y_nivel", "perfil_semanal", "error_por_K", "funciones_base",
-           "reconstruccion_dias", "serie_funcional", "error_por_tau", "coeficientes_en_tiempo", "residuos_por_tau",
-           "nucleo", "metricas_por_horizonte", "mapa_metricas", "error_base_y_modelo",
-           "error_en_el_tiempo", "pronostico_en_secuencia", "metrica_en_ventanas",
-           "perdida_acumulada"]
+           "reconstruccion_dias", "serie_funcional", "nucleo", "mapa_metricas",
+           "error_base_y_modelo", "pronostico_en_secuencia", "serie_de_metricas"]
 
 # azul: mejor que el centro; rojo: peor
 _MAPA = LinearSegmentedColormap.from_list("azul_gris_rojo", ["#1757ac", "#84b9f3", "#efefef", "#f29a9a", "#b32425"])
@@ -215,58 +202,6 @@ def funciones_base(base, n_max: int = 30, ax=None):
     return ax
 
 
-def _rmse_por_tau(E) -> np.ndarray:
-    """Raíz del error cuadrático medio de cada punto.
-
-    Parámetros
-    ----------
-    E : array-like (n, G)
-        Errores, un día por fila.
-
-    Devuelve
-    --------
-    np.ndarray (G,)
-        RMSE por τ.
-
-    Restricciones
-    -------------
-    - Ignora los NaN; una columna sólo de NaN da NaN.
-    """
-    return np.sqrt(np.nanmean(np.asarray(E, float) ** 2, axis=0))
-
-
-def error_por_tau(errores: dict, tau, ax=None, titulo: str = "error por τ"):
-    """RMSE sobre los días para cada τ, una línea por conjunto de errores.
-
-    Parámetros
-    ----------
-    errores : dict[str, array-like (n, G)]
-        {etiqueta: errores por día}.
-    tau : array-like (G,)
-        Grilla de τ para el eje.
-    ax : matplotlib.axes.Axes o None, por defecto None
-        Ejes donde dibujar; None crea una figura nueva.
-    titulo : str, por defecto 'error por τ'
-        Título del gráfico.
-
-    Devuelve
-    --------
-    matplotlib.axes.Axes
-        Los ejes dibujados.
-
-    Restricciones
-    -------------
-    - Los NaN se ignoran al promediar.
-    - No valida las formas: los errores de dimensión los da matplotlib o NumPy.
-    """
-    ax = ax or plt.subplots(figsize=(7, 3.8))[1]
-    for nom, E in errores.items():
-        ax.plot(tau, _rmse_por_tau(E), lw=1.3, label=nom)
-    ax.set(xlabel="τ", ylabel="RMSE por τ", title=titulo)
-    ax.legend(fontsize=8)
-    return ax
-
-
 def reconstruccion_dias(X, Xs, tau, unidades, i_ini: int, incompleto=None, axes=None):
     """Reconstrucción de tres días de prueba: error mediano, el peor y uno imputado.
 
@@ -376,91 +311,6 @@ def serie_funcional(X, Xs, tau, unidades, desde=0, dias: int = 7, axes=None):
     return axes
 
 
-def coeficientes_en_tiempo(C, unidades, i_ini: int, n_max: int = 40, ax=None):
-    """Mapa de calor día × coeficiente, estandarizado con el entrenamiento.
-
-    Parámetros
-    ----------
-    C : array-like (T, K)
-        Coeficientes, un día por fila.
-    unidades : array-like de fechas (T,)
-        Fecha de cada fila de X.
-    i_ini : int
-        Primera fila de prueba; el entrenamiento son las filas < i_ini.
-    n_max : int, por defecto 40
-        Número máximo de coeficientes a mostrar, desde el primero.
-    ax : matplotlib.axes.Axes o None, por defecto None
-        Ejes donde dibujar; None crea una figura nueva.
-
-    Devuelve
-    --------
-    matplotlib.axes.Axes
-        Los ejes dibujados.
-
-    Restricciones
-    -------------
-    - El color satura en ±3 desviaciones estándar.
-    - La línea vertical es el corte entre entrenamiento y prueba.
-    """
-    C = np.asarray(C, float)[:, :n_max]
-    m, s = C[:i_ini].mean(axis=0), C[:i_ini].std(axis=0)
-    Z = (C - m) / np.where(s > 0, s, 1.0)
-    u = pd.DatetimeIndex(unidades)
-    ax = ax or plt.subplots(figsize=(12, 3.8))[1]
-    im = ax.imshow(Z.T, aspect="auto", cmap="RdBu_r", vmin=-3, vmax=3, interpolation="nearest",
-                   extent=(0, len(u), C.shape[1] - 0.5, -0.5))
-    ax.axvline(i_ini, c="k", lw=1)
-    marcas = np.linspace(0, len(u) - 1, 6).astype(int)
-    ax.set_xticks(marcas, [f"{u[k]:%Y-%m}" for k in marcas])
-    ax.set(ylabel="coeficiente", title="coeficientes en el tiempo (z de entrenamiento); línea = corte")
-    ax.figure.colorbar(im, ax=ax, shrink=0.85)
-    return ax
-
-
-def residuos_por_tau(R, tau, rezagos=(1, 7), axes=None):
-    """Desviación estándar y autocorrelación de los residuos por τ.
-
-    Izquierda: desviación estándar. Derecha: autocorrelación a los `rezagos`, con la banda
-    ±1.96/sqrt(n) de ruido blanco.
-
-    Parámetros
-    ----------
-    R : array-like (n, G)
-        Residuos en orden temporal.
-    tau : array-like (G,)
-        Grilla de τ para el eje.
-    rezagos : iterable de int, por defecto (1, 7)
-        Rezagos a mostrar, en días.
-    axes : arreglo de 2 Axes o None, por defecto None
-        Ejes donde dibujar; None crea una figura nueva.
-
-    Devuelve
-    --------
-    arreglo de matplotlib.axes.Axes
-        Los ejes dibujados.
-
-    Restricciones
-    -------------
-    - Los días con algún NaN se descartan, lo que puede juntar días no consecutivos.
-    - 1 <= rezagos < n.
-    """
-    R = np.asarray(R, float)
-    R = R[~np.isnan(R).any(axis=1)]
-    axes = axes if axes is not None else plt.subplots(1, 2, figsize=(12, 3.6))[1]
-    axes[0].plot(tau, R.std(axis=0), c="k", lw=1.3)
-    axes[0].set(xlabel="τ", title="desviación estándar del residuo por τ")
-    Rc = R - R.mean(axis=0)
-    for k in rezagos:
-        rho = (Rc[k:] * Rc[:-k]).sum(axis=0) / (Rc ** 2).sum(axis=0)
-        axes[1].plot(tau, rho, lw=1.3, label=f"rezago {k}")
-    lim = 1.96 / np.sqrt(len(R))
-    axes[1].axhspan(-lim, lim, color="gray", alpha=0.2)
-    axes[1].axhline(0, c="k", lw=0.5)
-    axes[1].set(xlabel="τ", title="autocorrelación del residuo por τ")
-    axes[1].legend(fontsize=8)
-    return axes
-
-
 def nucleo(modelo, rezago: int | None = None, ax=None, titulo: str | None = None,
            ponderar: bool = False):
     """Núcleo ψ(τ, s) del rezago: fila τ (curva pronosticada), columna s (curva de hoy).
@@ -504,48 +354,6 @@ def nucleo(modelo, rezago: int | None = None, ax=None, titulo: str | None = None
     nombre = "ψ(τ, s) w(s)/w̄" if ponderar else "ψ(τ, s)"
     ax.set(xlabel="s (hoy)", ylabel="τ (pronóstico)",
            title=titulo or f"{nombre}, rezago {rezago or modelo.rezagos_[0]}")
-    return ax
-
-
-def metricas_por_horizonte(ev: dict, metrica: str = "rmse_f", relativo_a: str = "persistencia",
-                           banda: str = "puntual", ax=None):
-    """Métrica de cada modelo relativa a una referencia, en barras por h; < 1 es mejor.
-
-    Parámetros
-    ----------
-    ev : dict
-        Evaluación de `pipelines.etapas.evaluar_modelos`.
-    metrica : str, por defecto 'rmse_f'
-        Columna de `ev["tabla"]`.
-    relativo_a : str, por defecto 'persistencia'
-        Modelo de referencia.
-    banda : {"puntual", "simultaneo"}, por defecto 'puntual'
-        Tipo de banda.
-    ax : matplotlib.axes.Axes o None, por defecto None
-        Ejes donde dibujar; None crea una figura nueva.
-
-    Devuelve
-    --------
-    matplotlib.axes.Axes
-        Los ejes dibujados.
-
-    Restricciones
-    -------------
-    - La referencia debe estar en la tabla para cada h; si no, no hay barra.
-    - "< 1 es mejor" sólo vale para métricas en que menos es mejor (no para `picp`).
-    """
-    t = ev["tabla"][ev["tabla"]["banda"] == banda].copy()
-    ref = t[t["modelo"] == relativo_a].groupby("h")[metrica].first()
-    t["rel"] = t[metrica] / ref.reindex(t["h"]).to_numpy()
-    piv = t.pivot_table(index="modelo", columns="h", values="rel", sort=False)
-    ax = ax or plt.subplots(figsize=(max(7, 0.6 * len(piv)), 3.8))[1]
-    ancho = 0.8 / piv.shape[1]
-    for j, h in enumerate(piv.columns):
-        ax.bar(np.arange(len(piv)) + (j - (piv.shape[1] - 1) / 2) * ancho, piv[h], ancho, label=f"h={h}")
-    ax.axhline(1, c="k", ls="--", lw=0.8)
-    ax.set_xticks(range(len(piv)), piv.index, rotation=60, ha="right", fontsize=8)
-    ax.set_title(f"{metrica} / {metrica} de {relativo_a} (banda {banda}); < 1 es mejor")
-    ax.legend(fontsize=8)
     return ax
 
 
@@ -643,24 +451,29 @@ def mapa_metricas(tabla: pd.DataFrame, orden: dict, metrica: str = "relativo", c
     return axes
 
 
-def error_base_y_modelo(tabla: pd.DataFrame, orden: dict, h: int = 1, limite: float = 1.2, axes=None):
-    """Error cuadrático de cada modelo repartido entre la base y el modelo, un panel por base.
+def error_base_y_modelo(tabla: pd.DataFrame, orden: dict, h: int = 1, limite: float = 1.2, axes=None,
+                        etiquetas: dict | None = None):
+    """Cuánto del error pone la base y cuánto el modelo: una fila por modelo y un panel por base.
 
-    El largo es el error cuadrático total dividido por el de la referencia de la tabla. El número
-    es el porcentaje que viene de la base.
+    La barra es el error cuadrático total dividido por el de la referencia de la tabla. A su lado van,
+    para la base y para el modelo, su RMSE y su porcentaje del error cuadrático, y el RMSE total; el
+    menor total del panel, en negrita.
 
     Parámetros
     ----------
     tabla : pd.DataFrame
         La de `pipelines.etapas.tabla_metricas`.
     orden : dict[str, dict[str, str]]
-        {modelo: {enfoque: nombre en la tabla}}, de arriba abajo.
+        {modelo: {enfoque: nombre en la tabla}}, de arriba abajo; un espacio separa los modelos.
     h : int, por defecto 1
         Horizonte que se dibuja.
     limite : float, por defecto 1.2
-        Largo máximo del eje; una barra más larga se corta y se anota su valor.
+        Largo máximo del eje; una barra más larga se corta y se anota hasta dónde llega.
     axes : arreglo de Axes o None, por defecto None
         Un eje por base; None crea una figura nueva.
+    etiquetas : dict[str, str] o None, por defecto None
+        {"modelo|base": texto de `pipelines.etapas.describir_modelo`}; lo que dice de la base pasa al
+        título del panel. None usa los nombres de la tabla.
 
     Devuelve
     --------
@@ -670,84 +483,54 @@ def error_base_y_modelo(tabla: pd.DataFrame, orden: dict, h: int = 1, limite: fl
     Restricciones
     -------------
     - KeyError si `h` o un nombre de `orden` no está en la tabla.
-    - Se dibujan cuadrados porque los errores sin elevar no se suman.
+    - Se suman los cuadrados, no los RMSE: total² = base² + modelo². Los porcentajes son de cuadrados.
     """
     filas = [m for g in orden.values() for m in g.values()]
     y = np.arange(len(filas)) + 0.5 * np.repeat(np.arange(len(orden)), [len(g) for g in orden.values()])
     bases = list(tabla.index.unique("base"))
     if axes is None:
-        axes = plt.subplots(1, len(bases), figsize=(3.6 * len(bases), 1 + 0.34 * len(filas)),
-                            sharex=True, sharey=True, squeeze=False, layout="constrained")[1][0]
-    for k, (ax, base) in enumerate(zip(axes, bases)):
+        axes = plt.subplots(len(bases), 1, figsize=(17, len(bases) * (1 + 0.29 * len(filas))),
+                            squeeze=False, layout="constrained")[1][:, 0]
+    for ax, base in zip(axes, bases):
         t = tabla.xs((h, base), level=("h", "base")).loc[filas]
         total = t["relativo"].to_numpy() ** 2
         de_base = total * t["pct_base"].to_numpy() / 100
-        ax.barh(y, de_base, 0.78, color="#f47230", label="base")
-        ax.barh(y, total - de_base, 0.78, left=de_base, color="#257de0", label="modelo")
-        for yi, v, p in zip(y, total, t["pct_base"]):
-            texto = f"{p:.0f} %" if v <= limite else f"{p:.0f} %   (llega a {v:.1f})"
-            fuera = v > 0.75 * limite
-            ax.text(min(v, limite) + (-0.02 if fuera else 0.02) * limite, yi, texto, va="center",
-                    ha="right" if fuera else "left", fontsize=8, color="w" if fuera else "k")
-        ax.axvline(1, c="k", ls="--", lw=0.8, zorder=0)
-        ax.set(xlim=(0, limite), title=base)
-        _filas_por_grupo(ax, orden, y, k == 0)
+        visible = np.minimum(de_base, limite)
+        ax.barh(y, visible, 0.74, color="#f47230", label="base")
+        ax.barh(y, np.minimum(total, limite) - visible, 0.74, left=visible, color="#257de0", label="modelo")
+        ax.axvline(1, c="k", ls="--", lw=0.8, zorder=0, label="persistencia")
+        for yi, v in zip(y, total):
+            if v > limite:
+                ax.text(0.985 * limite, yi, f"sigue hasta {v:.4f}", va="center", ha="right", fontsize=9, color="w")
+        columnas = (("base", "error_base", t["pct_base"]), ("modelo", "error_modelo", 100 - t["pct_base"]),
+                    ("total", "error_total", None))
+        for c, (nombre, columna, pct) in enumerate(columnas):
+            x = (1.16 + 0.31 * c) * limite                 # los números van a la derecha de las barras
+            ax.text(x, y[0] - 0.75, nombre, ha="right", va="bottom", fontweight="bold", fontsize=10)
+            if pct is not None:
+                ax.text(x + 0.15 * limite, y[0] - 0.75, f"% {nombre}", ha="right", va="bottom", fontsize=10,
+                        color="#555555")
+            for k, (yi, v) in enumerate(zip(y, t[columna])):
+                negrita = pct is None and np.isclose(v, t[columna].min())
+                ax.text(x, yi, f"{v:.4f}", ha="right", va="center", fontsize=10,
+                        fontweight="bold" if negrita else "normal")
+                if pct is not None:
+                    ax.text(x + 0.15 * limite, yi, f"{pct.iloc[k]:.4f} %", ha="right", va="center", fontsize=10,
+                            color="#555555")
+        textos = [(etiquetas or {}).get(f"{m}|{base}", m).partition(", base ") for m in filas]
+        ax.set_yticks(y, [texto[0] for texto in textos])
+        ax.set(xlim=(0, 1.79 * limite), ylim=(y[-1] + 0.6, y[0] - 1.5))
+        marcas = [m for m in ax.get_xticks() if m <= limite + 1e-9]
+        ax.set_xticks(marcas)
+        ax.spines["bottom"].set_bounds(0, limite)
+        ax.set_title(f"base {textos[0][2] or base}", loc="left", fontweight="bold")
+        ax.tick_params(axis="y", length=0)
+        ax.tick_params(labelbottom=True)
         ax.spines[["top", "right"]].set_visible(False)
-    axes[0].invert_yaxis()
-    axes[0].figure.supxlabel(f"error cuadrático a {h} día" + ("s" if h > 1 else "")
-                             + " / persistencia   (número: % que es de la base)", fontsize=10)
-    axes[0].figure.legend(*axes[0].get_legend_handles_labels(), loc="outside upper right", ncol=2, fontsize=9)
+    axes[-1].set_xlabel(f"barras: error cuadrático a {h} día" + ("s" if h > 1 else "") + " / persistencia"
+                        "      números: RMSE y % del error cuadrático", loc="left")
+    axes[0].figure.legend(*axes[0].get_legend_handles_labels(), loc="outside upper right", ncol=3, fontsize=10)
     return axes
-
-
-def error_en_el_tiempo(ev: dict, modelos, unidades, h: int = 1, frecuencia: str = "MS", colores=None,
-                       ax=None, etiquetas: dict | None = None):
-    """RMSE_F de cada modelo en cada período de la prueba.
-
-    Parámetros
-    ----------
-    ev : dict
-        Evaluación de `pipelines.etapas.evaluar_modelos` o `unir_bases`.
-    modelos : iterable de str
-        Modelos a dibujar.
-    unidades : array-like de fechas (T,)
-        Fecha de cada fila de X.
-    h : int, por defecto 1
-        Horizonte del pronóstico.
-    frecuencia : str, por defecto "MS"
-        Largo del período, en la notación de pandas: "MS" mes, "QS" trimestre.
-    colores : iterable de str o None, por defecto None
-        Un color por modelo; None usa los de matplotlib.
-    ax : matplotlib.axes.Axes o None, por defecto None
-        Ejes donde dibujar; None crea una figura nueva.
-    etiquetas : dict[str, str] o None, por defecto None
-        {modelo: texto de la leyenda}, que va bajo el gráfico; None usa los nombres.
-
-    Devuelve
-    --------
-    matplotlib.axes.Axes
-        Los ejes dibujados.
-
-    Restricciones
-    -------------
-    - KeyError si un modelo no está en `ev["perdidas"]` para ese h.
-    - El primer y el último período pueden tener pocos días.
-    """
-    fechas = pd.DatetimeIndex(unidades)[ev["i_ini"]:]
-    ax = ax or plt.subplots(figsize=(13, 5.4 if etiquetas else 4), layout="constrained")[1]
-    for k, nombre in enumerate(modelos):
-        e = np.sqrt(pd.Series(ev["perdidas"][(nombre, h)], fechas).resample(frecuencia).mean())
-        ax.plot(e.index, e, lw=2, marker="o", ms=4, label=(etiquetas or {}).get(nombre, nombre),
-                color=None if colores is None else list(colores)[k])
-    ax.set_ylim(bottom=0)
-    ax.set(ylabel="RMSE", title=f"error en el tiempo, a {h} día" + ("s" if h > 1 else ""))
-    ax.grid(axis="y", lw=0.4, alpha=0.6)
-    ax.spines[["top", "right"]].set_visible(False)
-    if etiquetas:
-        ax.legend(fontsize=9, loc="upper left", bbox_to_anchor=(0, -0.08), frameon=False)
-    else:
-        ax.legend(fontsize=9, ncol=3)
-    return ax
 
 
 def pronostico_en_secuencia(ev: dict, modelo: str, unidades, tau, h: int = 1,
@@ -814,86 +597,62 @@ def pronostico_en_secuencia(ev: dict, modelo: str, unidades, tau, h: int = 1,
     return ax
 
 
-def metrica_en_ventanas(ev: dict, modelos, unidades, metrica: str = "rmse_f", h: int = 1,
-                        banda: str = "puntual", ax=None):
-    """Métrica en ventanas móviles de la prueba, con el centro de la ventana en el eje x.
+def serie_de_metricas(tabla: pd.DataFrame, metricas: dict, modelos=None, colores=None,
+                      etiquetas: dict | None = None, nominal: dict | None = None, columnas: int = 2):
+    """Métricas en ventanas móviles como series de tiempo: un panel por métrica y una línea por modelo.
+
+    Cada punto es la métrica de una ventana completa, dibujada en su último día.
 
     Parámetros
     ----------
-    ev : dict
-        Evaluación de `pipelines.etapas.evaluar_modelos`.
-    modelos : iterable de str
-        Modelos a dibujar.
-    unidades : array-like de fechas (T,)
-        Fecha de cada fila de X.
-    metrica : str, por defecto 'rmse_f'
-        Columna de `ev["ventanas"]`.
-    h : int, por defecto 1
-        Horizonte del pronóstico.
-    banda : {"puntual", "simultaneo"}, por defecto 'puntual'
-        Tipo de banda.
-    ax : matplotlib.axes.Axes o None, por defecto None
-        Ejes donde dibujar; None crea una figura nueva.
+    tabla : pd.DataFrame
+        La de `pipelines.etapas.metricas_en_ventanas`.
+    metricas : dict[str, str]
+        {título del panel: columna de `tabla`}.
+    modelos : iterable de str o None, por defecto None
+        Modelos a dibujar; None, todos los de la tabla.
+    colores : iterable de str o None, por defecto None
+        Color de cada modelo, en el mismo orden; None usa los de matplotlib.
+    etiquetas : dict[str, str] o None, por defecto None
+        {modelo: texto de la leyenda}; None usa los nombres.
+    nominal : dict[str, float] o None, por defecto None
+        {columna: valor prometido}, que se marca con una línea punteada, p. ej. {"picp": 0.95}.
+    columnas : int, por defecto 2
+        Paneles por fila.
 
     Devuelve
     --------
-    matplotlib.axes.Axes
-        Los ejes dibujados.
+    arreglo de matplotlib.axes.Axes
+        Un eje por métrica.
 
     Restricciones
     -------------
-    - `ev["ventanas"]` no puede ser None: evaluar con `w`.
+    - KeyError si un modelo o una columna no está en la tabla.
+    - Los ejes verticales no parten en 0: muestran cuándo cambia cada métrica. Si casi no cambia, el
+      eje abarca ±10 % para no exagerarlo.
     """
-    v = ev["ventanas"]
-    fechas = pd.DatetimeIndex(unidades)[ev["i_ini"]:]
-    ax = ax or plt.subplots(figsize=(12, 3.4))[1]
-    for nom in modelos:
-        t = v[(v["modelo"] == nom) & (v["h"] == h) & (v["banda"] == banda)]
-        ax.plot(fechas[t["t_centro"].to_numpy()], t[metrica], lw=1, label=nom)
-    ax.set_title(f"{metrica} en ventanas móviles, h={h}, banda {banda}")
-    ax.legend(fontsize=8, ncol=4)
-    return ax
-
-
-def perdida_acumulada(ev: dict, modelo: str, rivales, unidades, h: int = 1, ax=None):
-    """Pérdida acumulada del modelo menos la de cada rival; bajando = gana el modelo.
-
-    Es Σ (||e_t||² del modelo − del rival) en la prueba.
-
-    Parámetros
-    ----------
-    ev : dict
-        Evaluación de `pipelines.etapas.evaluar_modelos`.
-    modelo : str
-        Modelo de interés.
-    rivales : iterable de str
-        Rivales; los que no están en `ev` se omiten.
-    unidades : array-like de fechas (T,)
-        Fecha de cada fila de X.
-    h : int, por defecto 1
-        Horizonte del pronóstico.
-    ax : matplotlib.axes.Axes o None, por defecto None
-        Ejes donde dibujar; None crea una figura nueva.
-
-    Devuelve
-    --------
-    matplotlib.axes.Axes
-        Los ejes dibujados.
-
-    Restricciones
-    -------------
-    - KeyError si el modelo no está en `ev["perdidas"]` para ese h.
-    - `unidades` son las fechas de todas las filas de X, no sólo las de prueba.
-    """
-    P = ev["perdidas"]
-    fechas = pd.DatetimeIndex(unidades)[ev["i_ini"]:]
-    L = P[(modelo, h)]
-    ax = ax or plt.subplots(figsize=(12, 3.4))[1]
-    for riv in rivales:
-        L2 = P.get((riv, h))
-        if L2 is not None:
-            ax.plot(fechas, np.cumsum(L - L2), lw=1, label=riv)
-    ax.axhline(0, c="k", lw=0.6)
-    ax.set_title(f"pérdida acumulada de {modelo} menos la del rival, h={h}; < 0 gana {modelo}")
-    ax.legend(fontsize=8, ncol=4)
-    return ax
+    modelos = list(tabla.index.unique("modelo")) if modelos is None else list(modelos)
+    filas = -(-len(metricas) // columnas)
+    fig, axes = plt.subplots(filas, columnas, figsize=(15, 2.7 * filas + 0.26 * len(modelos)), sharex=True,
+                             squeeze=False, layout="constrained")
+    for ax, (titulo, columna) in zip(axes.flat, metricas.items()):
+        for k, nombre in enumerate(modelos):
+            s = tabla.loc[nombre, columna]
+            ax.plot(s.index, s, lw=1.6, label=(etiquetas or {}).get(nombre, nombre),
+                    color=None if colores is None else list(colores)[k])
+        if nominal and columna in nominal:
+            ax.axhline(nominal[columna], c="k", ls="--", lw=0.8)
+        abajo, arriba = ax.get_ylim()
+        if arriba - abajo < 0.1 * abs(arriba):             # casi constante: que el eje no lo exagere
+            medio = (abajo + arriba) / 2
+            ax.set_ylim(0.9 * medio, 1.1 * medio)
+        fechas = AutoDateLocator(maxticks=7)
+        ax.xaxis.set_major_locator(fechas)
+        ax.xaxis.set_major_formatter(DateFormatter("%Y-%m"))
+        ax.set_title(titulo, fontsize=11)
+        ax.grid(axis="y", lw=0.4, alpha=0.6)
+        ax.spines[["top", "right"]].set_visible(False)
+    for ax in axes.flat[len(metricas):]:
+        ax.set_visible(False)
+    fig.legend(*axes[0, 0].get_legend_handles_labels(), loc="outside lower left", fontsize=9, frameon=False)
+    return axes.ravel()[:len(metricas)]

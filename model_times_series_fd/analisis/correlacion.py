@@ -22,8 +22,6 @@ Funciones
 - `banda_facf(X, tau, ...)`: calcula el límite de la FACF bajo ruido blanco funcional.
 - `facf(X, tau, ...)`: calcula la autocorrelación funcional.
 - `fpacf(X, tau, ...)`: calcula la autocorrelación parcial funcional.
-- `caracteristicas(X, tau, unidades, ...)`: resume las características de la serie en una columna.
-- `rezagos_candidatos(X, tau, ...)`: tabula los rezagos cuya correlación parcial supera la banda.
 """
 
 from __future__ import annotations
@@ -35,8 +33,8 @@ from scipy import stats
 from ..utils.curvas import curvas
 from ..utils.quadrature import como_dominio
 
-__all__ = ["autocorrelacion", "autocorrelacion_parcial", "banda_facf", "caracteristicas",
-           "correlacion_rezagada", "facf", "fpacf", "resumenes_diarios", "rezagos_candidatos"]
+__all__ = ["autocorrelacion", "autocorrelacion_parcial", "banda_facf",
+           "correlacion_rezagada", "facf", "fpacf", "resumenes_diarios"]
 
 
 # ---------------------------------------------------------------- escalares
@@ -363,112 +361,3 @@ def fpacf(X, tau, rezagos: int = 14, componentes: int = 5) -> pd.Series:
 
 
 # ---------------------------------------------------------------- resumen
-
-def caracteristicas(X, tau, unidades) -> pd.Series:
-    """Características de la serie que orientan el modelo.
-
-    Parámetros
-    ----------
-    X : array-like (T, G)
-        Curvas en orden temporal, sin huecos, una por fila.
-    tau : array-like (G,) o Dominio
-        Grilla de τ.
-    unidades : array-like de fechas (T,)
-        Fecha de cada curva.
-
-    Devuelve
-    --------
-    pd.Series
-        dias, media, desviacion y asimetria de los valores; var_entre_dias (parte de la varianza
-        total que es variación del nivel entre días), var_semanal y var_mensual (parte de la
-        varianza de las curvas que explican el día de la semana y el mes), var_fpca_1 y
-        fpca_90 (varianza de la primera autofunción y número de ellas que suma 90 %), y
-        cambio_nivel (media del nivel en la segunda mitad menos la primera, en desviaciones del
-        nivel).
-
-    Restricciones
-    -------------
-    - Curvas sin NaN y `unidades` del largo de X (ValueError).
-    - var_mensual y cambio_nivel mezclan estacionalidad anual y tendencia: con pocos años no se
-      distinguen. No son pruebas de estacionariedad.
-    """
-    dom = como_dominio(tau)
-    X = curvas(X, dom.tau.size)
-    u = pd.DatetimeIndex(unidades)
-    if u.size != X.shape[0]:
-        raise ValueError("unidades y X deben tener el mismo largo.")
-    Z = _centradas(X, dom)
-    total = (Z**2).sum()
-    lam = np.linalg.svd(Z, compute_uv=False) ** 2 / total
-    nivel = X @ dom.w
-
-    def explicada(grupo) -> float:
-        """Parte de la varianza de las curvas que explican las medias por grupo.
-
-        Parámetros
-        ----------
-        grupo : array-like (T,)
-            Grupo de cada día.
-
-        Devuelve
-        --------
-        float
-            Proporción en [0, 1].
-
-        Restricciones
-        -------------
-        - Es en muestra: con g grupos al azar vale cerca de (g - 1) / T, no cero.
-        """
-        M = pd.DataFrame(Z).groupby(np.asarray(grupo)).transform("mean").to_numpy()
-        return float((M**2).sum() / total)
-
-    mitad = nivel.size // 2
-    valores = X.ravel()
-    return pd.Series({
-        "dias": X.shape[0], "media": valores.mean(), "desviacion": valores.std(),
-        "asimetria": float(stats.skew(valores)),
-        "var_entre_dias": nivel.var() / float(((X - nivel.mean()) ** 2 @ dom.w).mean()),
-        "var_semanal": explicada(u.dayofweek), "var_mensual": explicada(u.month),
-        "var_fpca_1": lam[0], "fpca_90": int(np.searchsorted(np.cumsum(lam), 0.9)) + 1,
-        "cambio_nivel": (nivel[mitad:].mean() - nivel[:mitad].mean()) / nivel.std()})
-
-
-def rezagos_candidatos(X, tau, rezagos: int = 14, componentes: int = 5,
-                       nivel: float = 0.95) -> pd.DataFrame:
-    """Rezagos cuya correlación parcial supera la banda de ruido blanco.
-
-    Parámetros
-    ----------
-    X : array-like (T, G)
-        Curvas en orden temporal, sin huecos, una por fila.
-    tau : array-like (G,) o Dominio
-        Grilla de τ.
-    rezagos : int, por defecto 14
-        Mayor rezago, en días.
-    componentes : int, por defecto 5
-        Autofunciones de la FPACF.
-    nivel : float, por defecto 0.95
-        Nivel de las bandas, en cada rezago por separado.
-
-    Devuelve
-    --------
-    pd.DataFrame
-        Una fila por rezago: pacf_nivel (del nivel ∫X_t), fpacf (de las curvas) y si cada una
-        supera su banda (`escalar`, `funcional`). Las bandas van en `attrs`.
-
-    Restricciones
-    -------------
-    - Las de `fpacf`.
-    - Es una lista de candidatos: los rezagos se deciden por validación. Al 95 %, cerca de uno de
-      cada veinte rezagos supera la banda por azar, y más entre los menores que el orden real:
-      importa el tamaño, no sólo superarla.
-    """
-    dom = como_dominio(tau)
-    p = autocorrelacion_parcial(curvas(X, dom.tau.size) @ dom.w, rezagos)[1:]
-    f = fpacf(X, dom, rezagos, componentes)
-    b_e = float(stats.norm.ppf((1 + nivel) / 2) / np.sqrt(len(X)))
-    b_f = banda_facf(X, dom, nivel)
-    t = pd.DataFrame({"pacf_nivel": p, "fpacf": f.to_numpy(), "escalar": np.abs(p) > b_e,
-                      "funcional": f.to_numpy() > b_f}, index=f.index)
-    t.attrs.update(banda_escalar=b_e, banda_funcional=b_f)
-    return t
