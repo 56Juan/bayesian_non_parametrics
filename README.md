@@ -78,7 +78,7 @@ model_psbp_fd/
 
 Se evalúa sobre **escenarios simulados** (TAR, GARCH y multimodalidad) y sobre **datos reales**: tráfico I-94, precio SA1, PM2.5, Beijing, eólica SMARD y BTC. Los comparadores son FAR (autorregresión funcional) y Random Forest.
 
-## Documentos
+## Documentos de Tesis
 
 - **Tesis:** [`reports/Tesis.pdf`](reports/Tesis.pdf).
 - **Presentación:** [`reports/PRESENTACION_TESIS.pptx`](reports/PRESENTACION_TESIS.pptx).
